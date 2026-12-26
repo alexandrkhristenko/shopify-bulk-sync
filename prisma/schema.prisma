@@ -1,0 +1,91 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Note that some adapters may set a maximum length for the String type by default, please ensure your strings are long
+// enough when changing adapters.
+// See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
+datasource db {
+  provider = "sqlite"
+  url      = "file:dev.sqlite"
+}
+
+model Session {
+  id            String    @id
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+model Import {
+  id           String      @id @default(cuid())
+  shop         String
+  /// Set to the shop while the import is active. The unique index keeps a
+  /// second import out, also when two uploads arrive at the same time.
+  activeShop   String?     @unique
+  /// READING, PREVIEW, APPLYING, DONE, FAILED or CANCELLED
+  status       String
+  error        String?
+  fileName     String
+  locationId   String
+  locationName String
+  /// Bulk query that reads the snapshot
+  snapshotId   String?
+  /// Bulk mutations that write the changes
+  pricesId     String?
+  pricesDone   Boolean     @default(false)
+  stockId      String?
+  stockDone    Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+  rows         ImportRow[]
+
+  @@index([shop, createdAt])
+}
+
+model ImportRow {
+  importId        String
+  /// Line in the uploaded file
+  line            Int
+  /// The text from the file
+  sku             String
+  price           String
+  compareAtPrice  String
+  quantity        String
+  /// CHANGE, SAME or PROBLEM. Empty until the row is compared with the store.
+  result          String?
+  problem         String?
+  stockProblem    String?
+  variantId       String?
+  productId       String?
+  inventoryItemId String?
+  /// Changes as JSON: { "from": …, "to": … }
+  priceChange     String?
+  compareChange   String?
+  quantityChange  String?
+  /// Idempotency key of the stock change. It is stored before the change is
+  /// sent, so a repeated request uses the same key.
+  stockKey        String?
+  /// Why Shopify refused the change
+  priceError      String?
+  stockError      String?
+  import          Import  @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@id([importId, line])
+  @@index([importId, result, line])
+}
