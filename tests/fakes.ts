@@ -67,7 +67,16 @@ export class FakeShopify implements ShopifyApi {
         this.cancelled.push(variables.id as string);
         return { bulkOperationCancel: { userErrors: [] } };
       }
-      return { bulkOperation: { id: variables.id, status: this.status, errorCode: null, objectCount: this.objectCount, url: this.url && String(variables.id), partialDataUrl: null } };
+      return {
+        bulkOperation: {
+          id: variables.id,
+          status: this.status,
+          errorCode: null,
+          objectCount: this.objectCount,
+          url: this.url && String(variables.id),
+          partialDataUrl: null,
+        },
+      };
     };
     return answer() as T;
   }

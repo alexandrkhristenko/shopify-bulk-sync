@@ -6,7 +6,13 @@ import { read } from "./helpers";
 describe("reading a file", () => {
   test("reads all columns in any order and ignores unknown ones", async () => {
     const [row] = await read("Quantity,name,SKU,compare_at_price,price\n120,Wax,A-1,29.95,24.95\n");
-    expect(row).toMatchObject({ line: 2, sku: "A-1", price: "24.95", compareAtPrice: "29.95", quantity: 120 });
+    expect(row).toMatchObject({
+      line: 2,
+      sku: "A-1",
+      price: "24.95",
+      compareAtPrice: "29.95",
+      quantity: 120,
+    });
     expect(row.problem).toBeUndefined();
   });
 

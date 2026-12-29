@@ -84,8 +84,8 @@ export default function Index() {
           <s-paragraph>
             Upload a CSV file with the column <s-text type="strong">sku</s-text> and at least one of{" "}
             <s-text type="strong">price</s-text>, <s-text type="strong">compare_at_price</s-text> and{" "}
-            <s-text type="strong">quantity</s-text>. An empty cell changes nothing. You see all changes
-            before they are applied.
+            <s-text type="strong">quantity</s-text>. An empty cell changes nothing. You see all changes before
+            they are applied.
           </s-paragraph>
           {error && <s-banner tone="critical">{error}</s-banner>}
           <s-select ref={locationField} label="Location for the stock" value={locations[0]?.id}>

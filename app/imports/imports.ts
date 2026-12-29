@@ -348,7 +348,10 @@ export class Imports {
       }
       try {
         const started = await write.start(api, toJsonl(lines.map((line) => line.variables)));
-        await this.db.import.update({ where: { id: item.id }, data: { [write.id]: started, [write.total]: lines.length } });
+        await this.db.import.update({
+          where: { id: item.id },
+          data: { [write.id]: started, [write.total]: lines.length },
+        });
       } catch (error) {
         if (!(error instanceof StartError)) throw error;
         await this.finishPart(item.id, write, new Map(rows.flat().map((row) => [row, error.message])));
@@ -402,16 +405,17 @@ export class Imports {
   async summary(importId: string): Promise<Summary> {
     const count = (where: Prisma.ImportRowWhereInput) =>
       this.db.importRow.count({ where: { importId, ...where } });
-    const [total, prices, stock, same, problems, bigPriceChanges, pricesFailed, stockFailed] = await Promise.all([
-      count({}),
-      count({ OR: [{ priceChange: { not: null } }, { compareChange: { not: null } }] }),
-      count({ quantityChange: { not: null } }),
-      count({ result: "SAME" }),
-      count(PROBLEMS),
-      count({ bigPriceChange: true }),
-      count({ priceError: { not: null } }),
-      count({ stockError: { not: null } }),
-    ]);
+    const [total, prices, stock, same, problems, bigPriceChanges, pricesFailed, stockFailed] =
+      await Promise.all([
+        count({}),
+        count({ OR: [{ priceChange: { not: null } }, { compareChange: { not: null } }] }),
+        count({ quantityChange: { not: null } }),
+        count({ result: "SAME" }),
+        count(PROBLEMS),
+        count({ bigPriceChange: true }),
+        count({ priceError: { not: null } }),
+        count({ stockError: { not: null } }),
+      ]);
     return { total, prices, stock, same, problems, bigPriceChanges, pricesFailed, stockFailed };
   }
 }

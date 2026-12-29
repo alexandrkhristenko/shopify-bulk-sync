@@ -196,13 +196,21 @@ export default function ImportPage() {
         <s-section padding="none">
           <s-box padding="base">
             <s-stack direction="inline" gap="small-200">
-              {Object.entries(VIEWS).filter(([key]) => key !== "prices" || summary.bigPriceChanges > 0).map(([key, label]) => (
-                <s-button key={key} href={link(key)} variant={key === view ? "secondary" : "tertiary"}>
-                  {label}
-                </s-button>
-              ))}
+              {Object.entries(VIEWS)
+                .filter(([key]) => key !== "prices" || summary.bigPriceChanges > 0)
+                .map(([key, label]) => (
+                  <s-button key={key} href={link(key)} variant={key === view ? "secondary" : "tertiary"}>
+                    {label}
+                  </s-button>
+                ))}
               {summary.problems > 0 && !working && (
-                <s-button icon="download" variant="tertiary" onClick={() => download(id).catch(() => shopify.toast.show("The download failed", { isError: true }))}>
+                <s-button
+                  icon="download"
+                  variant="tertiary"
+                  onClick={() =>
+                    download(id).catch(() => shopify.toast.show("The download failed", { isError: true }))
+                  }
+                >
                   Download problems as CSV
                 </s-button>
               )}
@@ -225,10 +233,19 @@ export default function ImportPage() {
                     <s-table-cell>{row.line}</s-table-cell>
                     <s-table-cell>
                       <ChangeText change={row.price} />
-                      {row.bigPriceChange && <> <s-badge tone="warning">Big change</s-badge></>}
+                      {row.bigPriceChange && (
+                        <>
+                          {" "}
+                          <s-badge tone="warning">Big change</s-badge>
+                        </>
+                      )}
                     </s-table-cell>
-                    <s-table-cell><ChangeText change={row.compareAtPrice} /></s-table-cell>
-                    <s-table-cell><ChangeText change={row.quantity} /></s-table-cell>
+                    <s-table-cell>
+                      <ChangeText change={row.compareAtPrice} />
+                    </s-table-cell>
+                    <s-table-cell>
+                      <ChangeText change={row.quantity} />
+                    </s-table-cell>
                     <s-table-cell>{row.problem}</s-table-cell>
                   </s-table-row>
                 ))}
@@ -242,8 +259,12 @@ export default function ImportPage() {
           {(page > 1 || hasNext) && (
             <s-box padding="base">
               <s-stack direction="inline" gap="base">
-                <s-button href={link(view, page - 1)} disabled={on(page === 1)}>Previous</s-button>
-                <s-button href={link(view, page + 1)} disabled={on(!hasNext)}>Next</s-button>
+                <s-button href={link(view, page - 1)} disabled={on(page === 1)}>
+                  Previous
+                </s-button>
+                <s-button href={link(view, page + 1)} disabled={on(!hasNext)}>
+                  Next
+                </s-button>
               </s-stack>
             </s-box>
           )}

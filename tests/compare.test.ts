@@ -48,7 +48,10 @@ describe("comparing the file with the store", () => {
   });
 
   test("variants without a SKU never match", async () => {
-    const [row] = await run("sku,price\nA,1\n", [{ ...variant("A"), sku: null }, { ...variant("A"), sku: "" }]);
+    const [row] = await run("sku,price\nA,1\n", [
+      { ...variant("A"), sku: null },
+      { ...variant("A"), sku: "" },
+    ]);
     expect(row.problem).toBe("The store has no variant with this SKU");
   });
 

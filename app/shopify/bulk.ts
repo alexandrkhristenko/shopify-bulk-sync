@@ -173,9 +173,6 @@ async function allowed<T>(kind: "queries" | "mutations", request: Promise<T>): P
 }
 
 function isAccessDenied(error: unknown) {
-  const errors = (error as { body?: { errors?: { graphQLErrors?: unknown } } })?.body?.errors
-    ?.graphQLErrors;
-  return (
-    Array.isArray(errors) && errors.some((each) => each?.extensions?.code === "ACCESS_DENIED")
-  );
+  const errors = (error as { body?: { errors?: { graphQLErrors?: unknown } } })?.body?.errors?.graphQLErrors;
+  return Array.isArray(errors) && errors.some((each) => each?.extensions?.code === "ACCESS_DENIED");
 }

@@ -10,7 +10,13 @@ export async function* each<T>(values: T[]): AsyncGenerator<T> {
 
 export function variant(
   sku: string,
-  { price = "10.00", compareAtPrice = null as string | null, available = 5 as number | null, tracked = true, product = "1" } = {},
+  {
+    price = "10.00",
+    compareAtPrice = null as string | null,
+    available = 5 as number | null,
+    tracked = true,
+    product = "1",
+  } = {},
 ): SnapshotVariant {
   return {
     id: `gid://shopify/ProductVariant/${sku}`,

@@ -33,7 +33,16 @@ describe("from upload to preview", () => {
     shopify.status = "COMPLETED";
     await imports.advanceOperation(SHOP, "op-1");
     expect((await get(id)).status).toBe("PREVIEW");
-    expect(await imports.summary(id)).toEqual({ total: 4, prices: 1, stock: 1, same: 1, problems: 2, bigPriceChanges: 0, pricesFailed: 0, stockFailed: 0 });
+    expect(await imports.summary(id)).toEqual({
+      total: 4,
+      prices: 1,
+      stock: 1,
+      same: 1,
+      problems: 2,
+      bigPriceChanges: 0,
+      pricesFailed: 0,
+      stockFailed: 0,
+    });
 
     const rows = await db.importRow.findMany({ where: { importId: id }, orderBy: { line: "asc" } });
     expect(rows.map((row) => row.result)).toEqual(["CHANGE", "SAME", "PROBLEM", "PROBLEM"]);
@@ -153,9 +162,18 @@ describe("applying the changes", () => {
     };
     await Promise.all([imports.advanceOperation(SHOP, "prices"), imports.advanceOperation(SHOP, "stock")]);
     expect(await get(id)).toMatchObject({ status: "DONE", activeShop: null });
-    expect(await imports.summary(id)).toMatchObject({ prices: 2, pricesFailed: 1, stock: 1, stockFailed: 1, problems: 3 });
+    expect(await imports.summary(id)).toMatchObject({
+      prices: 2,
+      pricesFailed: 1,
+      stock: 1,
+      stockFailed: 1,
+      problems: 3,
+    });
     expect((await row(id, 3)).priceError).toBe("Too high");
-    expect(await row(id, 2)).toMatchObject({ priceError: null, stockError: expect.stringContaining("not overwritten") });
+    expect(await row(id, 2)).toMatchObject({
+      priceError: null,
+      stockError: expect.stringContaining("not overwritten"),
+    });
   });
 
   test("a repeated request after a crash has the same idempotency keys", async () => {

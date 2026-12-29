@@ -1,4 +1,7 @@
-const STATUSES: Record<string, { label: string; tone: "info" | "success" | "warning" | "critical" | "neutral" }> = {
+const STATUSES: Record<
+  string,
+  { label: string; tone: "info" | "success" | "warning" | "critical" | "neutral" }
+> = {
   READING: { label: "Reading the store", tone: "info" },
   PREVIEW: { label: "Ready to review", tone: "info" },
   APPLYING: { label: "Updating the store", tone: "info" },

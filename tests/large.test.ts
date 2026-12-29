@@ -58,7 +58,12 @@ test("the largest file and a store with 500,000 variants fit in the memory limit
   const shopify = new LargeStore();
   const imports = new Imports(db, async () => shopify);
   const rows = await readFile(Readable.from(csv()));
-  const id = await imports.create(SHOP, "large.csv", { id: "gid://shopify/Location/1", name: "Warehouse" }, rows);
+  const id = await imports.create(
+    SHOP,
+    "large.csv",
+    { id: "gid://shopify/Location/1", name: "Warehouse" },
+    rows,
+  );
   await imports.advance(id);
   shopify.status = "COMPLETED";
   await imports.advance(id);

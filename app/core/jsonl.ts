@@ -16,5 +16,4 @@ export async function* readJsonl<T>(input: Readable): AsyncGenerator<T> {
   if (failure) throw failure;
 }
 
-export const toJsonl = (values: unknown[]) =>
-  values.map((value) => `${JSON.stringify(value)}\n`).join("");
+export const toJsonl = (values: unknown[]) => values.map((value) => `${JSON.stringify(value)}\n`).join("");

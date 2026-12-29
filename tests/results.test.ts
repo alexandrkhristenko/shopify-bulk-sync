@@ -34,7 +34,9 @@ describe("results of a bulk mutation", () => {
       __lineNumber: 0,
       data: {
         inventorySetQuantities: {
-          userErrors: [{ field: ["input", "quantities", "0"], message: "x", code: "CHANGE_FROM_QUANTITY_STALE" }],
+          userErrors: [
+            { field: ["input", "quantities", "0"], message: "x", code: "CHANGE_FROM_QUANTITY_STALE" },
+          ],
         },
       },
     };
