@@ -42,17 +42,17 @@ Built with TypeScript, React Router, Prisma with SQLite, and Polaris web compone
 
 ## Decisions
 
-- **A sale is never overwritten.** Every stock change carries the quantity from the preview. If an order changed the stock in the meantime, Shopify refuses this row, and the report says so.
+- **A sale is never overwritten.** Every stock change includes the quantity from the preview. If an order changed the stock in the meantime, Shopify refuses this row, and the report says so.
 - **A repeated request cannot change the stock twice.** Each stock change has an idempotency key, which is stored before the request is sent.
 - **An import survives a restart and a lost webhook.** Its state is in the database. Webhooks, the open page and a timer all call the same step, and calling it again is harmless.
 - **The report after a stop is based on the store.** Shopify gives no results for a cancelled operation, although a part of its changes is made. The app reads the store again to find out which ones.
 - **Memory does not grow with the store.** Snapshots and results are read as streams. A test runs the largest file against a store with 500,000 variants with a 256 MB limit on the JavaScript heap.
 
+The [spec](docs/SPEC.md) has the full rules and the facts that were confirmed on a demo store.
+
 ## Speed
 
 Measured on a demo store: 5,000 prices and 5,000 stock values were written in 3 minutes 18 seconds, from the click on **Apply changes** to the report. The prices took 17 seconds. Stock takes longer, about 26 variants per second, because each variant is its own request. This lets Shopify refuse one variant that was just sold and update the others.
-
-The [spec](docs/SPEC.md) has the full rules and the facts that were confirmed on a demo store.
 
 ## Run it
 
@@ -67,15 +67,22 @@ cd shopify-bulk-sync
 npm install
 ```
 
-1. Create an app in the [Dev Dashboard](https://dev.shopify.com/dashboard) and put its client ID in `client_id` in `shopify.app.toml`.
-2. In the Dev Dashboard, open the app, go to **Settings**, **Access requests**, and enable bulk queries and bulk mutations.
-3. Start the app and open the link that it prints:
+Create an app in the [Dev Dashboard](https://dev.shopify.com/dashboard):
+
+1. Put its client ID in `client_id` in `shopify.app.toml`. Do not use `shopify app config link`: it can remove settings that this app needs from the file.
+2. In the Dev Dashboard, open the settings of the app, go to **Access requests**, and enable bulk queries and bulk mutations.
+
+Start the app. The first start creates the database:
 
 ```sh
 npm run dev
 ```
 
-The database is created at the first start.
+Then, in the admin of your store:
+
+1. Give a product variant a SKU, and turn on stock tracking for it.
+2. Open **Bulk Sync**, choose the location of the stock, add a CSV file with this SKU and click **Check the file**.
+3. Look at the changes and click **Apply changes**.
 
 ## Test
 
@@ -98,4 +105,4 @@ The tests need no Shopify account. They use a real SQLite database and a fake Sh
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The project setup is based on the [Shopify app template for React Router](https://github.com/Shopify/shopify-app-template-react-router), copyright Shopify Inc., also under the MIT license.

@@ -1,6 +1,6 @@
 # Bulk Sync: spec
 
-Status: approved on 2026-12-27.
+Status: built. Approved on 2026-12-27.
 
 ## Goal
 
@@ -110,11 +110,3 @@ Measured on 2026-12-29 with 100 products of 50 variants, each with a new price a
 | Write 5,000 stock values, one line per variant | 191 s | about 26 per second |
 
 Stock is slower because every variant has its own line. This is on purpose: a sale of one variant does not refuse the others.
-
-## Order of work
-
-1. App from the template, core with tests.
-2. Snapshot and preview, without writing to the store.
-3. Apply and report.
-4. Restart, webhooks, cancel.
-5. Large file check, CI, README, screenshots.
