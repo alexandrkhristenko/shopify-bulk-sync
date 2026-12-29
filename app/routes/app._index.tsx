@@ -16,15 +16,15 @@ import { ActiveImportError } from "../imports/imports";
 import { StatusBadge } from "../imports/StatusBadge";
 import { on } from "../polaris";
 import { connect } from "../shopify/api.server";
-import { getLocations } from "../shopify/locations";
+import { getShop } from "../shopify/locations";
 import { authenticate } from "../shopify.server";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
-  const [locations, recent] = await Promise.all([
-    connect(session.shop).then(getLocations),
+  const [{ locations }, recent] = await Promise.all([
+    connect(session.shop).then(getShop),
     db.import.findMany({
       where: { shop: session.shop },
       orderBy: { createdAt: "desc" },
@@ -47,12 +47,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (!(file instanceof File) || !file.size) return refuse("Choose a CSV file.");
   if (file.size > MAX_BYTES) return refuse("The file is larger than 10 MB. Split it into smaller files.");
 
-  const locations = await getLocations(await connect(session.shop));
+  const { locations, decimals } = await getShop(await connect(session.shop));
   const location = locations.find(({ id }) => id === form.get("location"));
   if (!location) return refuse("Choose a location.");
 
   try {
-    const rows = await readFile(Readable.fromWeb(file.stream() as ReadableStream));
+    const rows = await readFile(Readable.fromWeb(file.stream() as ReadableStream), decimals);
     const id = await imports.create(session.shop, file.name, location, rows);
     inBackground(imports.advance(id));
     return (redirectInAdmin ?? redirect)(`/app/imports/${id}`);

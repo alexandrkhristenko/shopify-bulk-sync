@@ -32,11 +32,13 @@ export async function testDatabase() {
 
 /** Answers like Shopify, and remembers what it was asked to do. */
 export class FakeShopify implements ShopifyApi {
+  location = { id: "gid://shopify/Location/1", name: "Warehouse" };
   status = "RUNNING";
   url: string | null = "https://example.com/snapshot";
   variants: SnapshotVariant[] = [variant("A"), variant("B")];
   started = 0;
   cancelled: string[] = [];
+  errorCode: string | null = null;
   downloads = 0;
   objectCount = "2";
   startError?: unknown;
@@ -49,6 +51,9 @@ export class FakeShopify implements ShopifyApi {
 
   async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
     const answer = () => {
+      if (query.includes("locations(")) {
+        return { shop: { currencyCode: "PLN" }, locations: { nodes: [this.location] } };
+      }
       if (query.includes("bulkOperationRunQuery")) {
         if (this.startError) throw this.startError;
         this.started += 1;
@@ -75,7 +80,7 @@ export class FakeShopify implements ShopifyApi {
         bulkOperation: {
           id: variables.id,
           status: this.status,
-          errorCode: null,
+          errorCode: this.errorCode,
           objectCount: this.objectCount,
           url: this.url && String(variables.id),
           partialDataUrl: null,

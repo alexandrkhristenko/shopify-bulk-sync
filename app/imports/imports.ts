@@ -8,6 +8,7 @@ import { NOT_PROCESSED, readResults, STOPPED, type ResultLine } from "../core/re
 import type { Connect, ShopifyApi } from "../shopify/api.server";
 import {
   cancelOperation,
+  ExpiredError,
   getOperation,
   isRunning,
   SetupError,
@@ -73,6 +74,12 @@ const WRITES = {
   },
 } as const;
 type Write = (typeof WRITES)[keyof typeof WRITES];
+
+/** A finished import is a report, and nobody needs it after this time. */
+const KEEP_DAYS = 90;
+
+/** The app does not know if these changes were made, so it reads the store again. */
+const UNCONFIRMED = [NOT_PROCESSED, STOPPED];
 
 /** SQLite limits the number of values in one statement. */
 const BATCH = 1000;
@@ -152,6 +159,12 @@ export class Imports {
     if (errors.length) throw new AggregateError(errors, `${errors.length} imports could not continue`);
   }
 
+  async removeOld(now = Date.now()): Promise<void> {
+    await this.db.import.deleteMany({
+      where: { activeShop: null, createdAt: { lt: new Date(now - KEEP_DAYS * 24 * 60 * 60 * 1000) } },
+    });
+  }
+
   /** The merchant confirmed the preview. A second click changes nothing. */
   async apply(shop: string, id: string): Promise<void> {
     await this.db.import.updateMany({
@@ -180,13 +193,28 @@ export class Imports {
     }
   }
 
+  /** Keeps the reason of a failure for the page, because the step is repeated without the merchant. */
   private async step(id: string): Promise<void> {
+    try {
+      await this.nextStep(id);
+      await this.db.import.updateMany({ where: { id, stepError: { not: null } }, data: { stepError: null } });
+    } catch (error) {
+      await this.db.import.updateMany({
+        where: { id, status: { in: WORKING } },
+        data: { stepError: error instanceof Error ? error.message : String(error) },
+      });
+      throw error;
+    }
+  }
+
+  private async nextStep(id: string): Promise<void> {
     const item = await this.db.import.findUnique({ where: { id } });
     if (item?.status === "APPLYING" || item?.status === "STOPPING") return this.writeStore(item);
     if (item?.status !== "READING") return;
     try {
       await this.readStore(item);
     } catch (error) {
+      if (error instanceof ExpiredError) return this.fail(id, `${error.message}. Upload the file again.`);
       if (!isRefused(error)) throw error;
       await this.fail(id, error.message);
     }
@@ -248,28 +276,29 @@ export class Imports {
     const setup = failed.find((error) => error instanceof SetupError);
     if (setup) {
       // Nothing was sent, so the merchant can correct the setting and apply again.
-      await this.db.import.updateMany({
+      const { count } = await this.db.import.updateMany({
         where: { id: item.id, status: "APPLYING", pricesId: null, stockId: null },
         data: { status: "PREVIEW", error: setup.message, pricesDone: false, stockDone: false },
       });
+      if (!count) throw setup;
       return;
     }
     if (failed.length) throw failed[0];
-    await this.db.import.updateMany({
-      where: { id: item.id, status: "APPLYING", pricesDone: true, stockDone: true },
-      data: { status: "DONE", activeShop: null },
-    });
-    if (item.status === "STOPPING") await this.finishStop(api, item.id);
+    await this.finish(api, item.id);
   }
 
   /**
-   * Shopify gives no results for a cancelled operation, although a part of its
-   * changes is made. So the app reads the store again to find out which ones.
+   * Shopify gives no results for a cancelled operation and not all results for a
+   * failed one, although a part of the changes is made. So the app reads the
+   * store again to find out which ones.
    */
-  private async finishStop(api: ShopifyApi, id: string) {
+  private async finish(api: ShopifyApi, id: string) {
     const item = await this.db.import.findUnique({ where: { id } });
-    if (item?.status !== "STOPPING" || !item.pricesDone || !item.stockDone) return;
-    const unconfirmed = { importId: id, OR: [{ priceError: STOPPED }, { stockError: STOPPED }] };
+    if (!item?.pricesDone || !item.stockDone) return;
+    const unconfirmed = {
+      importId: id,
+      OR: [{ priceError: { in: UNCONFIRMED } }, { stockError: { in: UNCONFIRMED } }],
+    };
 
     if (await this.db.importRow.count({ where: unconfirmed })) {
       if (!item.checkId) {
@@ -286,15 +315,20 @@ export class Imports {
         if (isRunning(operation)) return;
         // Without a file the changes stay unconfirmed, which is still true.
         if (operation?.status === "COMPLETED" && operation.url) {
-          await this.confirm(id, readJsonl<SnapshotVariant>(await api.download(operation.url)));
+          const file = await downloadIfKept(api, operation.url);
+          if (file) await this.confirm(id, readJsonl<SnapshotVariant>(file));
         }
       }
     }
 
     const left = await this.db.importRow.count({ where: unconfirmed });
+    const failed = await this.db.importRow.count({
+      where: { importId: id, OR: [{ priceError: { not: null } }, { stockError: { not: null } }] },
+    });
+    const stopped = item.status === "STOPPING" && left > 0;
     await this.db.import.updateMany({
-      where: { id, status: "STOPPING" },
-      data: { status: left ? "STOPPED" : "DONE", activeShop: null },
+      where: { id, status: item.status },
+      data: { status: stopped ? "STOPPED" : failed ? "PARTIAL" : "DONE", activeShop: null },
     });
   }
 
@@ -309,7 +343,7 @@ export class Imports {
       for (let start = 0; start < made.length; start += BATCH) {
         const lines = made.slice(start, start + BATCH).map((row) => row.line);
         await this.db.importRow.updateMany({
-          where: { importId, line: { in: lines }, [error]: STOPPED },
+          where: { importId, line: { in: lines }, [error]: { in: UNCONFIRMED } },
           data: { [error]: null },
         });
       }
@@ -360,9 +394,19 @@ export class Imports {
     }
 
     const url = operation?.url ?? operation?.partialDataUrl;
+    const file = url ? await downloadIfKept(api, url) : null;
+    if (!stopping && operation?.status !== "COMPLETED") {
+      const reason = operation?.errorCode ?? operation?.status ?? "not found";
+      await this.db.import.update({
+        where: { id: item.id },
+        data: {
+          error: `Shopify did not finish the update (${reason}). The problems show what was not changed.`,
+        },
+      });
+    }
     const failed = await readResults(
       rows,
-      url ? readJsonl<ResultLine>(await api.download(url)) : nothing(),
+      file ? readJsonl<ResultLine>(file) : nothing(),
       stopping ? STOPPED : NOT_PROCESSED,
     );
     await this.finishPart(item.id, write, failed);
@@ -423,6 +467,16 @@ export class Imports {
 /** Shopify would refuse the same request again. */
 const isRefused = (error: unknown): error is Error =>
   error instanceof SetupError || error instanceof StartError;
+
+/** Without the file the changes are unconfirmed, and the import can still end. */
+async function downloadIfKept(api: ShopifyApi, url: string) {
+  try {
+    return await api.download(url);
+  } catch (error) {
+    if (error instanceof ExpiredError) return null;
+    throw error;
+  }
+}
 
 type RowRecord = Omit<Prisma.ImportRowCreateManyInput, "importId">;
 

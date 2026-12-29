@@ -2,7 +2,8 @@ import { Readable } from "node:stream";
 import type { SnapshotVariant } from "../app/core/compare";
 import { readFile } from "../app/core/file";
 
-export const read = (text: string) => readFile(Readable.from([Buffer.from(text)]));
+export const read = (text: string, decimals?: number) =>
+  readFile(Readable.from([Buffer.from(text)]), decimals);
 
 export async function* each<T>(values: T[]): AsyncGenerator<T> {
   yield* values;

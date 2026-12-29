@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { ActiveImportError, Imports } from "../app/imports/imports";
-import { StartError } from "../app/shopify/bulk";
+import { ExpiredError, StartError } from "../app/shopify/bulk";
 import { FakeShopify, testDatabase } from "./fakes";
 import { read, variant } from "./helpers";
 
@@ -66,11 +66,11 @@ describe("from upload to preview", () => {
     shopify.status = "COMPLETED";
     shopify.downloadError = new Error("connection lost");
     await expect(imports.advance(id)).rejects.toThrow("connection lost");
-    expect((await get(id)).status).toBe("READING");
+    expect(await get(id)).toMatchObject({ status: "READING", stepError: "connection lost" });
 
     shopify.downloadError = undefined;
     await new Imports(db, async () => shopify).advance(id);
-    expect((await get(id)).status).toBe("PREVIEW");
+    expect(await get(id)).toMatchObject({ status: "PREVIEW", stepError: null });
     expect(shopify.started).toBe(1);
   });
 
@@ -100,6 +100,19 @@ describe("failures", () => {
     await imports.advance(id);
     expect(await get(id)).toMatchObject({ status: "FAILED", error: expect.stringContaining("FAILED") });
     await expect(create()).resolves.toBeTruthy();
+  });
+
+  test("a snapshot that is no longer available ends the import", async () => {
+    const id = await create();
+    await imports.advance(id);
+    shopify.status = "COMPLETED";
+    shopify.downloadError = new ExpiredError();
+    await imports.advance(id);
+    expect(await get(id)).toMatchObject({
+      status: "FAILED",
+      activeShop: null,
+      error: expect.stringContaining("Upload the file again"),
+    });
   });
 
   test("explains that bulk queries are not enabled", async () => {
@@ -161,7 +174,7 @@ describe("applying the changes", () => {
       stock: [stockResult([{ message: "stale", code: "CHANGE_FROM_QUANTITY_STALE" }])],
     };
     await Promise.all([imports.advanceOperation(SHOP, "prices"), imports.advanceOperation(SHOP, "stock")]);
-    expect(await get(id)).toMatchObject({ status: "DONE", activeShop: null });
+    expect(await get(id)).toMatchObject({ status: "PARTIAL", activeShop: null });
     expect(await imports.summary(id)).toMatchObject({
       prices: 2,
       pricesFailed: 1,
@@ -217,7 +230,39 @@ describe("applying the changes", () => {
     await imports.advance(id);
     Object.assign(shopify, { status: "FAILED", url: null });
     await imports.advance(id);
-    expect((await get(id)).status).toBe("DONE");
+    await imports.advance(id);
+    expect(await get(id)).toMatchObject({
+      status: "PARTIAL",
+      error: expect.stringContaining("did not finish the update (FAILED)"),
+    });
+    expect(await imports.summary(id)).toMatchObject({ pricesFailed: 2, stockFailed: 1 });
+  });
+
+  test("finds in the store which changes a failed operation has made", async () => {
+    const id = await preview();
+    await imports.apply(SHOP, id);
+    await imports.advance(id);
+    Object.assign(shopify, { status: "FAILED", errorCode: "TIMEOUT", url: null });
+    await imports.advance(id);
+    expect(await get(id)).toMatchObject({ status: "APPLYING", checkId: "op-2" });
+
+    Object.assign(shopify, { status: "COMPLETED", url: "yes" });
+    shopify.variants = [variant("A", { price: "12.00", available: 5 }), variant("B")];
+    await imports.advanceOperation(SHOP, "op-2");
+    expect(await get(id)).toMatchObject({ status: "PARTIAL", error: expect.stringContaining("TIMEOUT") });
+    expect(await row(id, 2)).toMatchObject({ priceError: null, stockError: expect.any(String) });
+    expect((await row(id, 3)).priceError).toEqual(expect.any(String));
+  });
+
+  test("ends when the results are no longer available", async () => {
+    const id = await preview();
+    await imports.apply(SHOP, id);
+    await imports.advance(id);
+    shopify.status = "COMPLETED";
+    shopify.downloadError = new ExpiredError();
+    await imports.advance(id);
+    await imports.advance(id);
+    expect(await get(id)).toMatchObject({ status: "PARTIAL", activeShop: null });
     expect(await imports.summary(id)).toMatchObject({ pricesFailed: 2, stockFailed: 1 });
   });
 
@@ -248,7 +293,7 @@ describe("applying the changes", () => {
 
     shopify.startErrors = [{ message: "Bad file", code: "INVALID_STAGED_UPLOAD_FILE" }];
     await imports.advance(id);
-    expect((await get(id)).status).toBe("DONE");
+    expect((await get(id)).status).toBe("PARTIAL");
     expect((await row(id, 2)).priceError).toBe("Bad file");
   });
 });
@@ -373,6 +418,18 @@ describe("going on without a page or a webhook", () => {
     expect((await get(broken)).snapshotId).toBeNull();
     expect((await get(other)).snapshotId).toBe("op-1");
   });
+});
+
+test("deletes a finished import after 90 days, but never an open one", async () => {
+  const day = 24 * 60 * 60 * 1000;
+  const finished = await create();
+  await imports.discard(SHOP, finished);
+  const open = await create();
+  await imports.removeOld(Date.now() + 89 * day);
+  expect(await db.import.count()).toBe(2);
+  await imports.removeOld(Date.now() + 91 * day);
+  expect(await db.import.findMany({ select: { id: true } })).toEqual([{ id: open }]);
+  expect(await db.importRow.count({ where: { importId: finished } })).toBe(0);
 });
 
 describe("one import at a time", () => {

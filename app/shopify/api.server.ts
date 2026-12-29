@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
+import { ExpiredError } from "./bulk";
 import { unauthenticated } from "../shopify.server";
 
 export interface UploadTarget {
@@ -27,6 +28,7 @@ export const connect: Connect = async (shop) => {
     },
     async download(url) {
       const response = await fetch(url);
+      if ([403, 404, 410].includes(response.status)) throw new ExpiredError();
       if (!response.ok || !response.body) {
         throw new Error(`The download failed with status ${response.status}`);
       }

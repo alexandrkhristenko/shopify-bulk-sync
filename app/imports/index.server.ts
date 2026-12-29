@@ -23,6 +23,9 @@ const RESUME_INTERVAL = 30_000;
 export function keepGoing() {
   clearInterval(global.importsTimer);
   inBackground(imports.resume());
-  global.importsTimer = setInterval(() => inBackground(imports.resume()), RESUME_INTERVAL);
+  global.importsTimer = setInterval(() => {
+    inBackground(imports.resume());
+    inBackground(imports.removeOld());
+  }, RESUME_INTERVAL);
   global.importsTimer.unref();
 }

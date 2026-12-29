@@ -97,4 +97,22 @@ describe("file with failed rows", () => {
     ]);
     expect(csv.split("\r\n")[1]).toContain('"Changed, sorry"');
   });
+
+  test.each(["A,1,50,,10", "A,1", 'A,"1,50",,10', "A,1.555,,10", "A,,,", ",1,,10", "A,1,,10\nA,2,,10"])(
+    "the refused row %j stays refused when the report is uploaded unchanged",
+    async (line) => {
+      const refused = await read(`sku,price,compare_at_price,quantity\n${line}\n`);
+      const again = await read(failedRowsCsv(refused));
+      expect(again).toHaveLength(refused.length);
+      for (const row of [...refused, ...again]) expect(row.problem).toBeTruthy();
+    },
+  );
+
+  test("a spreadsheet does not run a cell as a formula, and the upload reads the same cell", async () => {
+    const skus = ['=HYPERLINK("http://example.com","x")', "@SUM(1)", "+1", "-A", "'quoted"];
+    const cells = { price: "5", compare_at_price: "", quantity: "" };
+    const csv = failedRowsCsv(skus.map((sku) => ({ cells: { ...cells, sku }, problem: "Unknown" })));
+    expect(csv).not.toMatch(/(^|,)"?[=+@-]/m);
+    expect((await read(csv)).map((row) => row.sku)).toEqual(skus);
+  });
 });

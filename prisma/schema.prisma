@@ -39,9 +39,11 @@ model Import {
   /// Set to the shop while the import is active. The unique index keeps a
   /// second import out, also when two uploads arrive at the same time.
   activeShop    String?     @unique
-  /// READING, PREVIEW, APPLYING, STOPPING, DONE, STOPPED, FAILED or CANCELLED
+  /// READING, PREVIEW, APPLYING, STOPPING, DONE, PARTIAL, STOPPED, FAILED or CANCELLED
   status        String
   error         String?
+  /// Why the last step failed. The step is tried again, and a success clears it.
+  stepError     String?
   fileName      String
   locationId    String
   locationName  String

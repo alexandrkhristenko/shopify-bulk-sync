@@ -21,6 +21,7 @@ describe("reading a file", () => {
     expect(rows[0]).not.toHaveProperty("price");
     expect(rows[0]).not.toHaveProperty("compareAtPrice");
     expect(rows[0]).not.toHaveProperty("quantity");
+    expect(rows[0].problem).toBe("The row has no price and no quantity");
     expect(rows[1]).toMatchObject({ compareAtPrice: null, quantity: 0 });
   });
 
@@ -30,6 +31,41 @@ describe("reading a file", () => {
       ['A,"1"', "5.5", 2],
       ["B", "6", 4],
     ]);
+  });
+
+  test("one quote inside a cell does not refuse the file", async () => {
+    const rows = await read('sku,price,name\nA,1,Wax\nB,2,3/4" bolt\nC,3,x\n');
+    expect(rows.map(({ sku, problem }) => [sku, problem])).toEqual([
+      ["A", undefined],
+      ["B", undefined],
+      ["C", undefined],
+    ]);
+  });
+
+  test.each([
+    ["mixed line ends", "sku,price\nA,1\r\nB,2\r\n", [2, 3]],
+    ["a line end inside quotes", 'sku,price,name\nA,1,"x\ny"\nB,2,z\n', [2, 4]],
+    ["a Windows line end inside quotes", 'sku,price,name\r\nA,1,"x\r\ny"\r\nB,2,z\r\n', [2, 4]],
+  ])("counts the lines of a file with %s", async (_name, text, lines) => {
+    expect((await read(text)).map((row) => row.line)).toEqual(lines);
+  });
+
+  test("refuses a file that is not UTF-8", async () => {
+    const latin = Buffer.from("sku,price\nÄ-1,5\n", "latin1");
+    await expect(readFile(Readable.from([latin]))).rejects.toThrow(
+      "Line 2 has characters that cannot be read",
+    );
+  });
+
+  test.each([
+    ["24.955", 2, "The currency of the store has 2 decimals, but the price has more"],
+    ["24.950", 2, undefined],
+    ["24.955", 3, undefined],
+    ["24.00", 0, undefined],
+    ["24.5", 0, "The currency of the store has no decimals, but the price has more"],
+  ])("checks the price %s with %i decimals", async (price, decimals, problem) => {
+    const [row, compareAt] = await read(`sku,price,compare_at_price\nA,${price},\nB,,${price}\n`, decimals);
+    expect([row.problem, compareAt.problem]).toEqual([problem, problem]);
   });
 
   test("reads a character that is split between two chunks", async () => {

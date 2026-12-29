@@ -1,4 +1,4 @@
-import { COLUMNS, type Cells } from "./file";
+import { COLUMNS, withGuard, type Cells } from "./file";
 
 export interface FailedRow {
   cells: Cells;
@@ -24,7 +24,7 @@ export function failedRowsCsv(rows: FailedRow[]): string {
       [problem, priceError, stockError].filter(Boolean).join(". "),
     ]);
   }
-  return lines.map((line) => `${line.map(quote).join(",")}\r\n`).join("");
+  return lines.map((line) => `${line.map((cell) => quote(withGuard(cell))).join(",")}\r\n`).join("");
 }
 
 const quote = (cell: string) => (/[",\r\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell);

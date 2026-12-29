@@ -17,6 +17,7 @@ import { on } from "../polaris";
 import { authenticate } from "../shopify.server";
 
 const PAGE_SIZE = 50;
+const OLD_PREVIEW = 60 * 60 * 1000;
 
 const VIEWS = { changes: "Changes", prices: "Big price changes", problems: "Problems", same: "No change" };
 type View = keyof typeof VIEWS;
@@ -57,6 +58,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     locationName: item.locationName,
     status: item.status,
     error: item.error,
+    stepError: item.stepError,
+    // Shopify can refuse an old quantity, but not a price that was changed after the preview.
+    oldPreview: item.status === "PREVIEW" && Date.now() - item.createdAt.getTime() > OLD_PREVIEW,
     working: WORKING.includes(item.status),
     progress: progress(item),
     summary,
@@ -81,11 +85,8 @@ function progress(item: Import): string | null {
   if (item.status === "READING") {
     return item.snapshotCount ? `${count(item.snapshotCount)} variants read` : null;
   }
-  if (item.status === "STOPPING") {
-    return item.pricesDone && item.stockDone
-      ? "Checking which changes were made"
-      : "Waiting for Shopify, this can take a minute";
-  }
+  if (item.pricesDone && item.stockDone) return "Checking which changes were made";
+  if (item.status === "STOPPING") return "Waiting for Shopify, this can take a minute";
   const parts = [
     {
       name: "Prices",
@@ -119,12 +120,24 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 };
 
 export default function ImportPage() {
-  const { id, fileName, locationName, status, error, working, progress, summary, view, page, hasNext, rows } =
-    useLoaderData<typeof loader>();
+  const {
+    id,
+    fileName,
+    locationName,
+    status,
+    working,
+    progress,
+    summary,
+    view,
+    page,
+    hasNext,
+    rows,
+    ...item
+  } = useLoaderData<typeof loader>();
   const { revalidate } = useRevalidator();
   const fetcher = useFetcher();
   const shopify = useAppBridge();
-  const done = status === "DONE" || status === "STOPPED";
+  const done = ["DONE", "PARTIAL", "STOPPED"].includes(status);
   // During a stop nobody knows yet which changes were made, so the page shows no numbers.
   const compared =
     status !== "STOPPING" && (summary.prices + summary.stock + summary.same > 0 || status === "PREVIEW");
@@ -182,17 +195,30 @@ export default function ImportPage() {
           <s-link href={link("prices")}>Show them</s-link>
         </s-banner>
       )}
-      {error && <s-banner tone="critical">{error}</s-banner>}
+      {item.oldPreview && (
+        <s-banner tone="warning" heading="This preview is more than an hour old">
+          A price that someone changed in the meantime would be overwritten. To see the current prices,
+          discard this import and upload the file again.
+        </s-banner>
+      )}
+      {item.error && <s-banner tone="critical">{item.error}</s-banner>}
+      {working && item.stepError && (
+        <s-banner tone="warning" heading="The last step failed, and the app tries again">
+          {item.stepError}
+        </s-banner>
+      )}
       <s-section>
         <s-stack gap="base">
           <s-stack direction="inline" gap="base" alignItems="center">
-            <StatusBadge status={status} />
+            <s-stack accessibilityRole="status">
+              <StatusBadge status={status} />
+            </s-stack>
             <s-text color="subdued">Stock at {locationName}</s-text>
             {working && <s-spinner accessibilityLabel="Working" />}
             {working && progress && <s-text>{progress}</s-text>}
           </s-stack>
           {compared && (
-            <s-grid gridTemplateColumns="repeat(4, 1fr)" gap="base">
+            <s-grid gridTemplateColumns="repeat(auto-fit, minmax(120px, 1fr))" gap="base">
               <Count
                 label={done ? "Prices updated" : "Price changes"}
                 value={summary.prices - summary.pricesFailed}
@@ -215,7 +241,12 @@ export default function ImportPage() {
               {Object.entries(VIEWS)
                 .filter(([key]) => key !== "prices" || summary.bigPriceChanges > 0)
                 .map(([key, label]) => (
-                  <s-button key={key} href={link(key)} variant={key === view ? "secondary" : "tertiary"}>
+                  <s-button
+                    key={key}
+                    href={link(key)}
+                    variant={key === view ? "secondary" : "tertiary"}
+                    accessibilityLabel={key === view ? `${label}, current view` : label}
+                  >
                     {label}
                   </s-button>
                 ))}
@@ -303,7 +334,7 @@ function Count({ label, value }: { label: string; value: number }) {
   return (
     <s-stack>
       <s-text color="subdued">{label}</s-text>
-      <s-heading>{value.toLocaleString("en")}</s-heading>
+      <s-text type="strong">{value.toLocaleString("en")}</s-text>
     </s-stack>
   );
 }

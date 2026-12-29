@@ -6,6 +6,13 @@ export class SetupError extends Error {}
 /** Shopify refused to start the operation, and the same request would be refused again. */
 export class StartError extends Error {}
 
+/** Shopify keeps a result file for seven days. */
+export class ExpiredError extends Error {
+  constructor() {
+    super("Shopify no longer has the results");
+  }
+}
+
 export interface BulkOperation {
   id: string;
   status: "CREATED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELING" | "CANCELED" | "EXPIRED";
@@ -24,27 +31,31 @@ interface Started {
   userErrors: { message: string; code?: string | null }[];
 }
 
-/** One connection without nesting, so each variant is one line of the result. */
-const snapshotQuery = (locationId: string) => `{
-  productVariants {
-    edges {
-      node {
-        id
-        sku
-        price
-        compareAtPrice
-        product { id }
-        inventoryItem {
+/**
+ * One connection without nesting, so each variant is one line of the result. A bulk query takes no
+ * variables, so the location is put in the place of LOCATION_ID.
+ */
+const SNAPSHOT = `#graphql
+  query Snapshot {
+    productVariants {
+      edges {
+        node {
           id
-          tracked
-          inventoryLevel(locationId: ${JSON.stringify(locationId)}) {
-            quantities(names: ["available"]) { name quantity }
+          sku
+          price
+          compareAtPrice
+          product { id }
+          inventoryItem {
+            id
+            tracked
+            inventoryLevel(locationId: "LOCATION_ID") {
+              quantities(names: ["available"]) { name quantity }
+            }
           }
         }
       }
     }
-  }
-}`;
+  }`;
 
 export async function startSnapshot(api: ShopifyApi, locationId: string): Promise<string> {
   const data = await allowed(
@@ -54,10 +65,10 @@ export async function startSnapshot(api: ShopifyApi, locationId: string): Promis
       mutation StartSnapshot($query: String!) {
         bulkOperationRunQuery(query: $query) {
           bulkOperation { id }
-          userErrors { message }
+          userErrors { message code }
         }
       }`,
-      { query: snapshotQuery(locationId) },
+      { query: SNAPSHOT.replace("#graphql", "").replace("LOCATION_ID", locationId) },
     ),
   );
   return started(data.bulkOperationRunQuery);

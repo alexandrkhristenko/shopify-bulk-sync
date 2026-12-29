@@ -7,6 +7,7 @@ const STATUSES: Record<
   APPLYING: { label: "Updating the store", tone: "info" },
   STOPPING: { label: "Stopping", tone: "info" },
   DONE: { label: "Done", tone: "success" },
+  PARTIAL: { label: "Done with problems", tone: "warning" },
   STOPPED: { label: "Stopped", tone: "warning" },
   FAILED: { label: "Failed", tone: "critical" },
   CANCELLED: { label: "Discarded", tone: "neutral" },

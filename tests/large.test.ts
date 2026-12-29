@@ -77,7 +77,7 @@ test("the largest file and a store with 500,000 variants fit in the memory limit
     expect(Buffer.byteLength(file)).toBeLessThan(100_000_000);
   }
   await imports.advance(id);
-  expect(await db.import.findUnique({ where: { id } })).toMatchObject({ status: "DONE" });
+  expect(await db.import.findUnique({ where: { id } })).toMatchObject({ status: "PARTIAL" });
   expect(await imports.summary(id)).toMatchObject({ pricesFailed: 0, stockFailed: 1 });
 }, 60_000);
 

@@ -49,7 +49,9 @@ Built with TypeScript, React Router, Prisma with SQLite, and Polaris web compone
 - **A sale is never overwritten.** Every stock change includes the quantity from the preview. If an order changed the stock in the meantime, Shopify refuses this row, and the report says so.
 - **A repeated request cannot change the stock twice.** Each stock change has an idempotency key, which is stored before the request is sent.
 - **An import survives a restart and a lost webhook.** Its state is in the database. Webhooks, the open page and a timer all call the same step, and calling it again is harmless.
-- **The report after a stop is based on the store.** Shopify gives no results for a cancelled operation, although a part of its changes is made. The app reads the store again to find out which ones.
+- **The report is based on the store, not on a guess.** Shopify gives no results for a cancelled operation and not all results for a failed one, although a part of the changes is made. The app reads the store again to find out which ones.
+- **The report cannot turn a refused row into a wrong price.** A row such as `A,1,50,10`, with a decimal comma, has too many cells, so nobody knows which value belongs where. The report keeps its SKU and drops the values. Tests upload the report of every kind of refused row again and check that it stays refused.
+- **A failure is visible.** An import with rows that were not written ends as "Done with problems". While a step fails and is tried again, the page shows the reason.
 - **Memory does not grow with the store.** Snapshots and results are read as streams. A test runs the largest file against a store with 500,000 variants with a 256 MB limit on the JavaScript heap.
 
 The [spec](docs/SPEC.md) has the full rules and the facts that were confirmed on a demo store.
@@ -96,15 +98,17 @@ npm run typecheck
 npm run lint
 ```
 
-The tests need no Shopify account. They use a real SQLite database and a fake Shopify API, and cover restarts, lost and repeated webhooks, failed operations and stops. CI also builds the app and checks every GraphQL operation against the Shopify schema.
+The tests need no Shopify account. They use a real SQLite database and a fake Shopify API, and cover restarts, lost and repeated webhooks, failed operations, stops, and access to the imports of another shop. CI also builds the app and checks every GraphQL operation against the Shopify schema.
 
 ## Limitations
 
+- Shopify can refuse a stock change when the stock is not the same as in the preview, but it has no such check for prices. A price that someone changed after the preview is overwritten. The page warns when the preview is more than an hour old.
 - Stock for 50,000 variants takes about half an hour at the measured speed. The page can be closed in the meantime.
 - After **Stop**, Shopify can go on writing for about half a minute.
 - The app updates variants that exist. It does not create or delete products.
 - One file updates the stock of one location.
 - A store has one open import at a time.
+- Finished imports are deleted after 90 days, and all data of a store when it uninstalls the app.
 - The repository has no hosting setup. SQLite and the timer expect one server process, and `SHOPIFY_APP_URL` must be set for the build too.
 
 ## License
