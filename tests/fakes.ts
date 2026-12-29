@@ -11,14 +11,18 @@ import { variant } from "./helpers";
 /** A new database with the real migrations. */
 export async function testDatabase() {
   const folder = mkdtempSync(join(tmpdir(), "bulk-sync-"));
-  const db = new PrismaClient({ datasourceUrl: `file:${join(folder, "test.sqlite")}` });
+  const url = `file:${join(folder, "test.sqlite")}`;
+  // One connection only: another one can remember a table that a migration has just replaced.
+  const migrations = new PrismaClient({ datasourceUrl: `${url}?connection_limit=1` });
   for (const name of readdirSync("prisma/migrations").sort()) {
     if (name.endsWith(".toml")) continue;
     const sql = readFileSync(join("prisma/migrations", name, "migration.sql"), "utf8");
     for (const statement of sql.split(";").filter((part) => part.trim())) {
-      await db.$executeRawUnsafe(statement);
+      await migrations.$executeRawUnsafe(statement);
     }
   }
+  await migrations.$disconnect();
+  const db = new PrismaClient({ datasourceUrl: url });
   const remove = async () => {
     await db.$disconnect();
     rmSync(folder, { recursive: true });
