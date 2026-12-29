@@ -12,6 +12,8 @@ SKI-WAX-02,19.95,,40
 
 An empty cell changes nothing, and `none` removes a compare-at price.
 
+![Preview of 5,000 rows with the old and new prices and stock. Two prices are marked as a big change.](docs/images/preview.png)
+
 ## How it works
 
 ```mermaid
@@ -30,6 +32,8 @@ flowchart LR
 2. **Preview.** A bulk query reads the store, and the app shows what will change. A price that goes up or down more than 2 times gets a warning.
 3. **Apply.** Two bulk mutations write only the values that differ. The page shows the progress, and the merchant can stop them.
 4. **Report.** The merchant downloads the failed rows as a CSV file with the reasons, corrects them and uploads them again.
+
+![Import in progress: all prices are written, and 841 of 4,997 stock values. Three rows have a problem with the reason next to them.](docs/images/progress.png)
 
 | Part | What it does |
 | --- | --- |
@@ -101,7 +105,7 @@ The tests need no Shopify account. They use a real SQLite database and a fake Sh
 - The app updates variants that exist. It does not create or delete products.
 - One file updates the stock of one location.
 - A store has one open import at a time.
-- The repository has no hosting setup. SQLite and the timer expect one server process.
+- The repository has no hosting setup. SQLite and the timer expect one server process, and `SHOPIFY_APP_URL` must be set for the build too.
 
 ## License
 
