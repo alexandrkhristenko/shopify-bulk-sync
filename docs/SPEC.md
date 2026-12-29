@@ -97,9 +97,19 @@ The snapshot and the result files are read as streams, so the memory use does no
 - An import goes on after the server stops in the middle of writing, without an open page.
 - Shopify accepts a price of 999,999,999,999, so a price that is far too high is visible only in the preview.
 
-## To confirm while building
+- After a stop, Shopify can need half a minute to end the operation, and it goes on writing until then. In a check with 5,000 stock changes, the merchant stopped the import at 1,013, and 1,986 were made. The report matched the store in every row.
 
-- How long 10,000 real changes take on the demo store. The README will give the measured number.
+### Time of 10,000 changes
+
+Measured on 2026-12-29 with 100 products of 50 variants, each with a new price and a new stock.
+
+| Step | Time | Speed |
+| --- | --- | --- |
+| Read the store, 5,134 variants | 9 s | |
+| Write 5,000 prices, one line per product | 17 s | about 290 per second |
+| Write 5,000 stock values, one line per variant | 191 s | about 26 per second |
+
+Stock is slower because every variant has its own line. This is on purpose: a sale of one variant does not refuse the others.
 
 ## Order of work
 

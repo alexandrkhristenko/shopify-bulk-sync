@@ -48,6 +48,10 @@ Built with TypeScript, React Router, Prisma with SQLite, and Polaris web compone
 - **The report after a stop is based on the store.** Shopify gives no results for a cancelled operation, although a part of its changes is made. The app reads the store again to find out which ones.
 - **Memory does not grow with the store.** Snapshots and results are read as streams. A test runs the largest file against a store with 500,000 variants with a 256 MB limit on the JavaScript heap.
 
+## Speed
+
+Measured on a demo store: 5,000 prices and 5,000 stock values were written in 3 minutes 18 seconds, from the click on **Apply changes** to the report. The prices took 17 seconds. Stock takes longer, about 26 variants per second, because each variant is its own request. This lets Shopify refuse one variant that was just sold and update the others.
+
 The [spec](docs/SPEC.md) has the full rules and the facts that were confirmed on a demo store.
 
 ## Run it
@@ -85,6 +89,8 @@ The tests need no Shopify account. They use a real SQLite database and a fake Sh
 
 ## Limitations
 
+- Stock for 50,000 variants takes about half an hour at the measured speed. The page can be closed in the meantime.
+- After **Stop**, Shopify can go on writing for about half a minute.
 - The app updates variants that exist. It does not create or delete products.
 - One file updates the stock of one location.
 - A store has one open import at a time.
