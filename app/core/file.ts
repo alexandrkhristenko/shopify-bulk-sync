@@ -133,13 +133,17 @@ export function cellValues({ sku, price, compare_at_price: compareAt, quantity }
 function markDuplicates(rows: FileRow[]) {
   const lines = new Map<string, number[]>();
   for (const { sku, line } of rows) {
-    if (sku) lines.set(sku, [...(lines.get(sku) ?? []), line]);
+    if (!sku) continue;
+    const same = lines.get(sku);
+    if (same) same.push(line);
+    else lines.set(sku, [line]);
   }
   for (const row of rows) {
     const same = lines.get(row.sku);
     if (!row.problem && same && same.length > 1) {
-      const others = same.filter((line) => line !== row.line);
-      const shown = others.slice(0, 3).join(", ") + (others.length > 3 ? " and more" : "");
+      // Four lines are enough for the message, also when the file repeats one SKU thousands of times.
+      const others = same.slice(0, 4).filter((line) => line !== row.line);
+      const shown = others.slice(0, 3).join(", ") + (same.length > 4 ? " and more" : "");
       row.problem = `The SKU is also on line ${shown}`;
     }
   }

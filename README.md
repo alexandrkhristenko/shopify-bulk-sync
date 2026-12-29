@@ -1,0 +1,95 @@
+# Bulk Sync
+
+[![CI](https://github.com/alexandrkhristenko/shopify-bulk-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/alexandrkhristenko/shopify-bulk-sync/actions/workflows/ci.yml)
+
+A Shopify app that updates prices and stock from a supplier's CSV file with up to 50,000 rows. The merchant sees every change before it is made. A bad row does not stop the others, and uploading the same file again is safe.
+
+```csv
+sku,price,compare_at_price,quantity
+SKI-WAX-01,24.95,29.95,120
+SKI-WAX-02,19.95,,40
+```
+
+An empty cell changes nothing, and `none` removes a compare-at price.
+
+## How it works
+
+```mermaid
+flowchart LR
+  file[CSV file] --> check[Check every row]
+  check --> snapshot[Read the store<br>bulk query]
+  snapshot --> preview[Preview]
+  preview -->|merchant applies| prices[Prices<br>bulk mutation]
+  preview -->|merchant applies| stock[Stock<br>bulk mutation]
+  prices --> report[Report]
+  stock --> report
+  report -->|CSV with the reasons| file
+```
+
+1. **Upload.** The app checks every row and reports problems with the line number.
+2. **Preview.** A bulk query reads the store, and the app shows what will change. A price that goes up or down more than 2 times gets a warning.
+3. **Apply.** Two bulk mutations write only the values that differ. The page shows the progress, and the merchant can stop them.
+4. **Report.** The merchant downloads the failed rows as a CSV file with the reasons, corrects them and uploads them again.
+
+| Part | What it does |
+| --- | --- |
+| [`app/core`](app/core) | Reads the file, compares it with the store, builds the mutations and reads the results. No network and no database |
+| [`app/shopify`](app/shopify) | Starts, checks and cancels bulk operations |
+| [`app/imports`](app/imports) | Moves an import through its steps and keeps its state in the database |
+| [`app/routes`](app/routes) | Pages in the admin and webhooks |
+
+Built with TypeScript, React Router, Prisma with SQLite, and Polaris web components.
+
+## Decisions
+
+- **A sale is never overwritten.** Every stock change carries the quantity from the preview. If an order changed the stock in the meantime, Shopify refuses this row, and the report says so.
+- **A repeated request cannot change the stock twice.** Each stock change has an idempotency key, which is stored before the request is sent.
+- **An import survives a restart and a lost webhook.** Its state is in the database. Webhooks, the open page and a timer all call the same step, and calling it again is harmless.
+- **The report after a stop is based on the store.** Shopify gives no results for a cancelled operation, although a part of its changes is made. The app reads the store again to find out which ones.
+- **Memory does not grow with the store.** Snapshots and results are read as streams. A test runs the largest file against a store with 500,000 variants with a 256 MB limit on the JavaScript heap.
+
+The [spec](docs/SPEC.md) has the full rules and the facts that were confirmed on a demo store.
+
+## Run it
+
+You need:
+
+- Node.js 24.5 or later, or 22.20 or later in version 22
+- a Shopify development store
+
+```sh
+git clone https://github.com/alexandrkhristenko/shopify-bulk-sync.git
+cd shopify-bulk-sync
+npm install
+```
+
+1. Create an app in the [Dev Dashboard](https://dev.shopify.com/dashboard) and put its client ID in `client_id` in `shopify.app.toml`.
+2. In the Dev Dashboard, open the app, go to **Settings**, **Access requests**, and enable bulk queries and bulk mutations.
+3. Start the app and open the link that it prints:
+
+```sh
+npm run dev
+```
+
+The database is created at the first start.
+
+## Test
+
+```sh
+npm test
+npm run typecheck
+npm run lint
+```
+
+The tests need no Shopify account. They use a real SQLite database and a fake Shopify API, and cover restarts, lost and repeated webhooks, failed operations and stops. CI also builds the app and checks every GraphQL operation against the Shopify schema.
+
+## Limitations
+
+- The app updates variants that exist. It does not create or delete products.
+- One file updates the stock of one location.
+- A store has one open import at a time.
+- The repository has no hosting setup. SQLite and the timer expect one server process.
+
+## License
+
+[MIT](LICENSE)

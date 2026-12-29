@@ -77,7 +77,7 @@ The snapshot and the result files are read as streams, so the memory use does no
 
 - Unit tests of the core: CSV with quotes, a byte order mark and Windows line ends, every problem from the table, comparing, reading of results.
 - Tests of the import steps with a fake Shopify API: repeated webhook, lost webhook, restart, failed operation, cancel.
-- A test with 50,000 rows that has a limit on memory.
+- A test with 50,000 rows and a store with 500,000 variants, with a limit of 256 MB on the JavaScript heap.
 - A check on the demo store with generated test products: preview, apply, a sale between preview and apply, the same file again.
 
 ## Not included
