@@ -74,7 +74,7 @@ npm install
 Create an app in the [Dev Dashboard](https://dev.shopify.com/dashboard):
 
 1. Put its client ID in `client_id` in `shopify.app.toml`. Do not use `shopify app config link`: it can remove settings that this app needs from the file.
-2. In the Dev Dashboard, open the settings of the app, go to **Access requests**, and enable bulk queries and bulk mutations.
+2. In the Dev Dashboard, open the settings of the app, go to **Access requests**, and enable bulk queries and bulk mutations. Shopify turns them off after 60 days without use.
 
 Start the app. The first start creates the database:
 
@@ -85,7 +85,7 @@ npm run dev
 Then, in the admin of your store:
 
 1. Give a product variant a SKU, and turn on stock tracking for it.
-2. Open **Bulk Sync**, choose the location of the stock, add a CSV file with this SKU and click **Check the file**.
+2. Open **Bulk Sync**, choose the location that stocks this variant, add a CSV file with this SKU and click **Check the file**.
 3. Look at the changes and click **Apply changes**.
 
 ## Test
