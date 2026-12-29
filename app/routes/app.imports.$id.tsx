@@ -81,14 +81,28 @@ function progress(item: Import): string | null {
   if (item.status === "READING") {
     return item.snapshotCount ? `${count(item.snapshotCount)} variants read` : null;
   }
+  if (item.status === "STOPPING") {
+    return item.pricesDone && item.stockDone
+      ? "Checking which changes were made"
+      : "Waiting for Shopify, this can take a minute";
+  }
   const parts = [
-    { name: "prices of products", done: item.pricesDone, count: item.pricesCount, total: item.pricesTotal },
-    { name: "stock of variants", done: item.stockDone, count: item.stockCount, total: item.stockTotal },
+    {
+      name: "Prices",
+      unit: "products",
+      done: item.pricesDone,
+      count: item.pricesCount,
+      total: item.pricesTotal,
+    },
+    { name: "Stock", unit: "variants", done: item.stockDone, count: item.stockCount, total: item.stockTotal },
   ];
   return parts
     .filter(({ total }) => total)
-    .map((part) => `${count(part.done ? part.total : part.count)} of ${count(part.total)} ${part.name}`)
-    .join(", ");
+    .map((part) => {
+      const processed = part.done ? part.total : part.count;
+      return `${part.name}: ${count(processed)} of ${count(part.total)} ${part.unit}`;
+    })
+    .join(" · ");
 }
 
 type AnyChange = Change<string | number | null>;
@@ -111,7 +125,9 @@ export default function ImportPage() {
   const fetcher = useFetcher();
   const shopify = useAppBridge();
   const done = status === "DONE" || status === "STOPPED";
-  const compared = summary.prices + summary.stock + summary.same > 0 || status === "PREVIEW";
+  // During a stop nobody knows yet which changes were made, so the page shows no numbers.
+  const compared =
+    status !== "STOPPING" && (summary.prices + summary.stock + summary.same > 0 || status === "PREVIEW");
   const changes = summary.prices + summary.stock;
   const send = (intent: "apply" | "stop" | "discard") => fetcher.submit({ intent }, { method: "POST" });
   const sending = fetcher.state === "idle" ? undefined : fetcher.formData?.get("intent");
