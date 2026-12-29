@@ -4,7 +4,10 @@ import { ServerRouter } from "react-router";
 import { createReadableStreamFromReadable } from "@react-router/node";
 import { type EntryContext } from "react-router";
 import { isbot } from "isbot";
+import { keepGoing } from "./imports/index.server";
 import { addDocumentResponseHeaders } from "./shopify.server";
+
+keepGoing();
 
 export const streamTimeout = 5000;
 

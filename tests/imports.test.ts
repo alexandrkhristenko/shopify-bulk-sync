@@ -8,6 +8,7 @@ import type { SnapshotVariant } from "../app/core/compare";
 import { toJsonl } from "../app/core/jsonl";
 import { ActiveImportError, Imports } from "../app/imports/imports";
 import type { ShopifyApi, UploadTarget } from "../app/shopify/api.server";
+import { StartError } from "../app/shopify/bulk";
 import { read, variant } from "./helpers";
 
 const SHOP = "test.myshopify.com";
@@ -25,6 +26,7 @@ class FakeShopify implements ShopifyApi {
   started = 0;
   cancelled: string[] = [];
   downloads = 0;
+  objectCount = "2";
   startError?: unknown;
   downloadError?: Error;
   /** Contents of the uploaded files, by the kind of the mutation. */
@@ -57,7 +59,7 @@ class FakeShopify implements ShopifyApi {
         this.cancelled.push(variables.id as string);
         return { bulkOperationCancel: { userErrors: [] } };
       }
-      return { bulkOperation: { id: variables.id, status: this.status, errorCode: null, objectCount: "2", url: this.url && String(variables.id), partialDataUrl: null } };
+      return { bulkOperation: { id: variables.id, status: this.status, errorCode: null, objectCount: this.objectCount, url: this.url && String(variables.id), partialDataUrl: null } };
     };
     return answer() as T;
   }
@@ -109,7 +111,7 @@ describe("from upload to preview", () => {
     shopify.status = "COMPLETED";
     await imports.advanceOperation(SHOP, "op-1");
     expect((await get(id)).status).toBe("PREVIEW");
-    expect(await imports.summary(id)).toEqual({ total: 4, prices: 1, stock: 1, same: 1, problems: 2, pricesFailed: 0, stockFailed: 0 });
+    expect(await imports.summary(id)).toEqual({ total: 4, prices: 1, stock: 1, same: 1, problems: 2, bigPriceChanges: 0, pricesFailed: 0, stockFailed: 0 });
 
     const rows = await db.importRow.findMany({ where: { importId: id }, orderBy: { line: "asc" } });
     expect(rows.map((row) => row.result)).toEqual(["CHANGE", "SAME", "PROBLEM", "PROBLEM"]);
@@ -308,6 +310,128 @@ describe("applying the changes", () => {
     await imports.advance(id);
     expect((await get(id)).status).toBe("DONE");
     expect((await row(id, 2)).priceError).toBe("Bad file");
+  });
+});
+
+describe("stopping", () => {
+  const stockResult = (line: number) => ({
+    __lineNumber: line,
+    data: { inventorySetQuantities: { userErrors: [] } },
+  });
+  const applying = async () => {
+    const id = await create("sku,quantity\nA,7\nB,8\n");
+    await imports.advance(id);
+    shopify.status = "COMPLETED";
+    await imports.advance(id);
+    shopify.status = "RUNNING";
+    await imports.apply(SHOP, id);
+    return id;
+  };
+
+  test("cancels the operation and finds in the store which changes were made", async () => {
+    const id = await applying();
+    await imports.advance(id);
+    await imports.stop("other.myshopify.com", id);
+    expect((await get(id)).status).toBe("APPLYING");
+    await imports.stop(SHOP, id);
+    await imports.advance(id);
+    expect(shopify.cancelled).toEqual(["stock"]);
+
+    shopify.status = "CANCELING";
+    await imports.advance(id);
+    expect(shopify.cancelled).toHaveLength(1);
+
+    // Shopify gives no file for a cancelled operation.
+    Object.assign(shopify, { status: "CANCELED", url: null });
+    await imports.advanceOperation(SHOP, "stock");
+    expect(await get(id)).toMatchObject({ status: "STOPPING", checkId: "op-2" });
+    await expect(create()).rejects.toBeInstanceOf(ActiveImportError);
+
+    Object.assign(shopify, { status: "COMPLETED", url: "yes" });
+    shopify.variants = [variant("A", { available: 7 }), variant("B")];
+    await imports.advanceOperation(SHOP, "op-2");
+    expect(await get(id)).toMatchObject({ status: "STOPPED", activeShop: null });
+    const rows = await db.importRow.findMany({ where: { importId: id }, orderBy: { line: "asc" } });
+    expect(rows.map((row) => row.stockError)).toEqual([null, expect.stringContaining("stopped")]);
+  });
+
+  test("sends nothing when it was stopped before the start", async () => {
+    const id = await applying();
+    await imports.stop(SHOP, id);
+    await imports.advance(id);
+    shopify.status = "COMPLETED";
+    await imports.advance(id);
+    expect(shopify.sent.stock).toEqual([]);
+    expect((await get(id)).status).toBe("STOPPED");
+    expect(await imports.summary(id)).toMatchObject({ stock: 2, stockFailed: 2 });
+  });
+
+  test("keeps the changes unconfirmed when the store cannot be read again", async () => {
+    const id = await applying();
+    await imports.stop(SHOP, id);
+    await imports.advance(id);
+    Object.assign(shopify, { status: "FAILED", url: null });
+    await imports.advance(id);
+    expect((await get(id)).status).toBe("STOPPED");
+    expect(await imports.summary(id)).toMatchObject({ stockFailed: 2 });
+  });
+
+  test("ends when Shopify refuses to read the store again", async () => {
+    const id = await applying();
+    await imports.stop(SHOP, id);
+    shopify.startError = new StartError("refused");
+    await imports.advance(id);
+    expect(await get(id)).toMatchObject({ status: "STOPPED", activeShop: null });
+  });
+
+  test("is done when Shopify finished before the stop", async () => {
+    const id = await applying();
+    await imports.advance(id);
+    await imports.stop(SHOP, id);
+    shopify.status = "COMPLETED";
+    shopify.results = { stock: [stockResult(0), stockResult(1)] };
+    await imports.advance(id);
+    expect(await get(id)).toMatchObject({ status: "DONE", activeShop: null });
+  });
+});
+
+describe("going on without a page or a webhook", () => {
+  test("resumes from the upload to the preview, then waits for the merchant", async () => {
+    const id = await create();
+    await imports.resume();
+    shopify.objectCount = "150";
+    await new Imports(db, async () => shopify).resume();
+    expect(await get(id)).toMatchObject({ status: "READING", snapshotCount: 150 });
+    shopify.status = "COMPLETED";
+    await imports.resume();
+    await imports.resume();
+    expect((await get(id)).status).toBe("PREVIEW");
+    expect(shopify.sent).toEqual({ prices: [], stock: [] });
+  });
+
+  test("keeps the progress of both parts", async () => {
+    const id = await create("sku,price,quantity\nA,12,7\nB,11,8\n");
+    await imports.resume();
+    shopify.status = "COMPLETED";
+    await imports.resume();
+    shopify.status = "RUNNING";
+    await imports.apply(SHOP, id);
+    await imports.resume();
+    shopify.objectCount = "1";
+    await imports.resume();
+    expect(await get(id)).toMatchObject({ pricesCount: 1, pricesTotal: 1, stockCount: 1, stockTotal: 2 });
+  });
+
+  test("an import that fails does not hold up the import of another shop", async () => {
+    const broken = await create();
+    const other = await imports.create("other.myshopify.com", "prices.csv", LOCATION, await read(FILE));
+    const some = new Imports(db, async (shop) => {
+      if (shop === SHOP) throw new Error("no session");
+      return shopify;
+    });
+    await expect(some.resume()).rejects.toThrow("1 imports could not continue");
+    expect((await get(broken)).snapshotId).toBeNull();
+    expect((await get(other)).snapshotId).toBe("op-1");
   });
 });
 

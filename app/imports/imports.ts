@@ -4,7 +4,7 @@ import { compare, type ComparedRow, type SnapshotVariant } from "../core/compare
 import { cellValues, type FileRow } from "../core/file";
 import { readJsonl, toJsonl } from "../core/jsonl";
 import { priceLines, stockLines, type MutationLine } from "../core/mutations";
-import { readResults, type ResultLine } from "../core/results";
+import { NOT_PROCESSED, readResults, STOPPED, type ResultLine } from "../core/results";
 import type { Connect, ShopifyApi } from "../shopify/api.server";
 import {
   cancelOperation,
@@ -28,6 +28,9 @@ export const PROBLEMS: Prisma.ImportRowWhereInput = {
   ],
 };
 
+/** An import with one of these statuses goes on without the merchant. */
+export const WORKING = ["READING", "APPLYING", "STOPPING"];
+
 export type RowResult = "CHANGE" | "SAME" | "PROBLEM";
 
 export class ActiveImportError extends Error {
@@ -42,6 +45,7 @@ export interface Summary {
   stock: number;
   same: number;
   problems: number;
+  bigPriceChanges: number;
   pricesFailed: number;
   stockFailed: number;
 }
@@ -51,6 +55,8 @@ const WRITES = {
   prices: {
     id: "pricesId",
     done: "pricesDone",
+    count: "pricesCount",
+    total: "pricesTotal",
     error: "priceError",
     start: startPrices,
     lines: (rows: StoredRow[]): MutationLine<unknown>[] => priceLines(rows),
@@ -58,6 +64,8 @@ const WRITES = {
   stock: {
     id: "stockId",
     done: "stockDone",
+    count: "stockCount",
+    total: "stockTotal",
     error: "stockError",
     start: startStock,
     lines: (rows: StoredRow[], item: Import): MutationLine<unknown>[] =>
@@ -72,7 +80,7 @@ const BATCH = 1000;
 /**
  * An import moves through its steps with `advance`. Every step reads its state
  * from the database, so it can be called again at any time: by the webhook, by
- * the open page or after a restart.
+ * the open page, by the timer or after a restart.
  */
 export class Imports {
   private running = new Map<string, Promise<void>>();
@@ -122,10 +130,26 @@ export class Imports {
     const found = await this.db.import.findFirst({
       where: {
         shop,
-        OR: [{ snapshotId: operationId }, { pricesId: operationId }, { stockId: operationId }],
+        OR: [
+          { snapshotId: operationId },
+          { pricesId: operationId },
+          { stockId: operationId },
+          { checkId: operationId },
+        ],
       },
     });
     if (found) await this.advance(found.id);
+  }
+
+  /** Continues every import that does not wait for the merchant. */
+  async resume(): Promise<void> {
+    const open = await this.db.import.findMany({
+      where: { status: { in: WORKING } },
+      select: { id: true },
+    });
+    const results = await Promise.allSettled(open.map(({ id }) => this.advance(id)));
+    const errors = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+    if (errors.length) throw new AggregateError(errors, `${errors.length} imports could not continue`);
   }
 
   /** The merchant confirmed the preview. A second click changes nothing. */
@@ -133,6 +157,14 @@ export class Imports {
     await this.db.import.updateMany({
       where: { id, shop, status: "PREVIEW" },
       data: { status: "APPLYING", error: null },
+    });
+  }
+
+  /** Stops writing. Changes that Shopify has already made stay in the store. */
+  async stop(shop: string, id: string): Promise<void> {
+    await this.db.import.updateMany({
+      where: { id, shop, status: "APPLYING" },
+      data: { status: "STOPPING" },
     });
   }
 
@@ -150,12 +182,12 @@ export class Imports {
 
   private async step(id: string): Promise<void> {
     const item = await this.db.import.findUnique({ where: { id } });
-    if (item?.status === "APPLYING") return this.writeStore(item);
+    if (item?.status === "APPLYING" || item?.status === "STOPPING") return this.writeStore(item);
     if (item?.status !== "READING") return;
     try {
       await this.readStore(item);
     } catch (error) {
-      if (!(error instanceof SetupError || error instanceof StartError)) throw error;
+      if (!isRefused(error)) throw error;
       await this.fail(id, error.message);
     }
   }
@@ -174,7 +206,13 @@ export class Imports {
     }
 
     const operation = await getOperation(api, item.snapshotId);
-    if (isRunning(operation)) return;
+    if (isRunning(operation)) {
+      await this.db.import.update({
+        where: { id: item.id },
+        data: { snapshotCount: Number(operation?.objectCount) },
+      });
+      return;
+    }
     if (operation?.status !== "COMPLETED") {
       const reason = operation?.errorCode ?? operation?.status ?? "not found";
       return this.fail(item.id, `Shopify could not read the store (${reason}). Upload the file again.`);
@@ -221,14 +259,83 @@ export class Imports {
       where: { id: item.id, status: "APPLYING", pricesDone: true, stockDone: true },
       data: { status: "DONE", activeShop: null },
     });
+    if (item.status === "STOPPING") await this.finishStop(api, item.id);
   }
 
-  /** Starts one of the two operations, or reads its results when it has ended. */
+  /**
+   * Shopify gives no results for a cancelled operation, although a part of its
+   * changes is made. So the app reads the store again to find out which ones.
+   */
+  private async finishStop(api: ShopifyApi, id: string) {
+    const item = await this.db.import.findUnique({ where: { id } });
+    if (item?.status !== "STOPPING" || !item.pricesDone || !item.stockDone) return;
+    const unconfirmed = { importId: id, OR: [{ priceError: STOPPED }, { stockError: STOPPED }] };
+
+    if (await this.db.importRow.count({ where: unconfirmed })) {
+      if (!item.checkId) {
+        try {
+          const checkId = await startSnapshot(api, item.locationId);
+          await this.db.import.update({ where: { id }, data: { checkId } });
+          return;
+        } catch (error) {
+          // The changes stay unconfirmed, so that the import does not stay open for ever.
+          if (!isRefused(error)) throw error;
+        }
+      } else {
+        const operation = await getOperation(api, item.checkId);
+        if (isRunning(operation)) return;
+        // Without a file the changes stay unconfirmed, which is still true.
+        if (operation?.status === "COMPLETED" && operation.url) {
+          await this.confirm(id, readJsonl<SnapshotVariant>(await api.download(operation.url)));
+        }
+      }
+    }
+
+    const left = await this.db.importRow.count({ where: unconfirmed });
+    await this.db.import.updateMany({
+      where: { id, status: "STOPPING" },
+      data: { status: left ? "STOPPED" : "DONE", activeShop: null },
+    });
+  }
+
+  /** Removes the error from the rows that already have the new value in the store. */
+  private async confirm(importId: string, snapshot: AsyncIterable<SnapshotVariant>) {
+    const rows = await compare((await this.records(importId)).map(fromRecord), snapshot);
+    // A row with a problem was not compared, for example because its variant was deleted.
+    const compared = rows.filter((row) => !row.problem);
+    const prices = compared.filter((row) => !row.priceChange && !row.compareAtPriceChange);
+    const stock = compared.filter((row) => !row.quantityChange && !row.stockProblem);
+    const clear = async (made: ComparedRow[], error: Write["error"]) => {
+      for (let start = 0; start < made.length; start += BATCH) {
+        const lines = made.slice(start, start + BATCH).map((row) => row.line);
+        await this.db.importRow.updateMany({
+          where: { importId, line: { in: lines }, [error]: STOPPED },
+          data: { [error]: null },
+        });
+      }
+    };
+    await clear(prices, "priceError");
+    await clear(stock, "stockError");
+  }
+
+  /** Starts or stops one of the two operations, or reads its results when it has ended. */
   private async writePart(api: ShopifyApi, item: Import, write: Write) {
     if (item[write.done]) return;
     const operationId = item[write.id];
     const operation = operationId ? await getOperation(api, operationId) : null;
-    if (isRunning(operation)) return;
+    const stopping = item.status === "STOPPING";
+    if (operation && isRunning(operation)) {
+      // Shopify resets the count of an operation that it cancels.
+      if (stopping) {
+        if (operation.status !== "CANCELING") await cancelOperation(api, operation.id);
+        return;
+      }
+      await this.db.import.update({
+        where: { id: item.id },
+        data: { [write.count]: Number(operation.objectCount) },
+      });
+      return;
+    }
 
     // The rows do not change after the preview, so the lines are the same every time.
     const lines = write.lines((await this.records(item.id)).map(fromComparedRecord), item);
@@ -236,9 +343,12 @@ export class Imports {
     if (!lines.length) return this.finishPart(item.id, write, new Map());
 
     if (!operationId) {
+      if (stopping) {
+        return this.finishPart(item.id, write, new Map(rows.flat().map((row) => [row, STOPPED])));
+      }
       try {
         const started = await write.start(api, toJsonl(lines.map((line) => line.variables)));
-        await this.db.import.update({ where: { id: item.id }, data: { [write.id]: started } });
+        await this.db.import.update({ where: { id: item.id }, data: { [write.id]: started, [write.total]: lines.length } });
       } catch (error) {
         if (!(error instanceof StartError)) throw error;
         await this.finishPart(item.id, write, new Map(rows.flat().map((row) => [row, error.message])));
@@ -250,6 +360,7 @@ export class Imports {
     const failed = await readResults(
       rows,
       url ? readJsonl<ResultLine>(await api.download(url)) : nothing(),
+      stopping ? STOPPED : NOT_PROCESSED,
     );
     await this.finishPart(item.id, write, failed);
   }
@@ -291,18 +402,23 @@ export class Imports {
   async summary(importId: string): Promise<Summary> {
     const count = (where: Prisma.ImportRowWhereInput) =>
       this.db.importRow.count({ where: { importId, ...where } });
-    const [total, prices, stock, same, problems, pricesFailed, stockFailed] = await Promise.all([
+    const [total, prices, stock, same, problems, bigPriceChanges, pricesFailed, stockFailed] = await Promise.all([
       count({}),
       count({ OR: [{ priceChange: { not: null } }, { compareChange: { not: null } }] }),
       count({ quantityChange: { not: null } }),
       count({ result: "SAME" }),
       count(PROBLEMS),
+      count({ bigPriceChange: true }),
       count({ priceError: { not: null } }),
       count({ stockError: { not: null } }),
     ]);
-    return { total, prices, stock, same, problems, pricesFailed, stockFailed };
+    return { total, prices, stock, same, problems, bigPriceChanges, pricesFailed, stockFailed };
   }
 }
+
+/** Shopify would refuse the same request again. */
+const isRefused = (error: unknown): error is Error =>
+  error instanceof SetupError || error instanceof StartError;
 
 type RowRecord = Omit<Prisma.ImportRowCreateManyInput, "importId">;
 
@@ -338,6 +454,7 @@ function toComparedRecord(row: ComparedRow): RowRecord {
     productId: row.productId,
     inventoryItemId: row.inventoryItemId,
     priceChange: json(priceChange),
+    bigPriceChange: row.bigPriceChange,
     compareChange: json(compareAtPriceChange),
     quantityChange: json(quantityChange),
     stockKey: quantityChange && randomUUID(),

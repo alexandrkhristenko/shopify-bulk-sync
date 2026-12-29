@@ -16,15 +16,18 @@ const MESSAGES: Record<string, string> = {
 };
 
 export const NOT_PROCESSED = "Shopify did not confirm this change";
+export const STOPPED = "The import was stopped before Shopify confirmed this change";
 
 /**
  * Matches the results with the rows of the file.
  * @param lines For each line of the sent file, the rows that it updated
+ * @param unconfirmed The reason for rows without a result
  * @returns The reason for each row that failed. All other rows succeeded.
  */
 export async function readResults(
   lines: number[][],
   results: AsyncIterable<ResultLine>,
+  unconfirmed = NOT_PROCESSED,
 ): Promise<Map<number, string>> {
   const failed = new Map<number, string>();
   const seen = new Set<number>();
@@ -38,7 +41,7 @@ export async function readResults(
     readLine(lines[index], result, failed);
   }
   lines.forEach((rows, index) => {
-    if (!seen.has(index)) rows.forEach((row) => failed.set(row, NOT_PROCESSED));
+    if (!seen.has(index)) rows.forEach((row) => failed.set(row, unconfirmed));
   });
   return failed;
 }

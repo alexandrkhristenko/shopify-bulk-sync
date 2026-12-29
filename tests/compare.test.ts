@@ -21,6 +21,18 @@ describe("comparing the file with the store", () => {
     expect(row).not.toHaveProperty("quantityChange");
   });
 
+  test.each([
+    ["10", "20", false],
+    ["10", "20.01", true],
+    ["10", "5", false],
+    ["10", "4.99", true],
+    ["10", "0", true],
+    ["0.00", "50", false],
+  ])("warns about a big price change: %s to %s", async (price, to, expected) => {
+    const [row] = await run(`sku,price\nA,${to}\n`, [variant("A", { price })]);
+    expect(row.bigPriceChange).toBe(expected);
+  });
+
   test("removes a compare-at price", async () => {
     const [row] = await run("sku,compare_at_price\nA,none\n", [variant("A", { compareAtPrice: "20.00" })]);
     expect(row.compareAtPriceChange).toEqual({ from: "20.00", to: null });

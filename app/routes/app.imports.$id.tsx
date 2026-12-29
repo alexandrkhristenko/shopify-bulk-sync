@@ -7,24 +7,24 @@ import {
   type LoaderFunctionArgs,
 } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
-import type { Prisma } from "@prisma/client";
+import type { Import, Prisma } from "@prisma/client";
 import type { Change } from "../core/compare";
 import db from "../db.server";
 import { imports, inBackground } from "../imports/index.server";
-import { PROBLEMS } from "../imports/imports";
+import { PROBLEMS, WORKING } from "../imports/imports";
 import { StatusBadge } from "../imports/StatusBadge";
 import { on } from "../polaris";
 import { authenticate } from "../shopify.server";
 
 const PAGE_SIZE = 50;
-const WORKING = ["READING", "APPLYING"];
 
-const VIEWS = { changes: "Changes", problems: "Problems", same: "No change" };
+const VIEWS = { changes: "Changes", prices: "Big price changes", problems: "Problems", same: "No change" };
 type View = keyof typeof VIEWS;
 
 /** Used only by the loader, so the browser does not get the server code behind it. */
 const FILTERS: Record<View, Prisma.ImportRowWhereInput> = {
   changes: { result: "CHANGE" },
+  prices: { bigPriceChange: true },
   problems: PROBLEMS,
   same: { result: "SAME" },
 };
@@ -57,6 +57,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     locationName: item.locationName,
     status: item.status,
     error: item.error,
+    working: WORKING.includes(item.status),
+    progress: progress(item),
     summary,
     view,
     page,
@@ -65,6 +67,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       line: row.line,
       sku: row.sku,
       price: parseChange(row.priceChange),
+      bigPriceChange: row.bigPriceChange,
       compareAtPrice: parseChange(row.compareChange),
       quantity: parseChange(row.quantityChange),
       problem: [row.problem, row.stockProblem, row.priceError, row.stockError].filter(Boolean).join(". "),
@@ -72,32 +75,45 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   };
 };
 
+/** Shopify counts products for prices, because one line of that operation updates one product. */
+function progress(item: Import): string | null {
+  const count = (value: number) => value.toLocaleString("en");
+  if (item.status === "READING") {
+    return item.snapshotCount ? `${count(item.snapshotCount)} variants read` : null;
+  }
+  const parts = [
+    { name: "prices of products", done: item.pricesDone, count: item.pricesCount, total: item.pricesTotal },
+    { name: "stock of variants", done: item.stockDone, count: item.stockCount, total: item.stockTotal },
+  ];
+  return parts
+    .filter(({ total }) => total)
+    .map((part) => `${count(part.done ? part.total : part.count)} of ${count(part.total)} ${part.name}`)
+    .join(", ");
+}
+
 type AnyChange = Change<string | number | null>;
 const parseChange = (text: string | null) => (text ? (JSON.parse(text) as AnyChange) : null);
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const id = params.id!;
-  if ((await request.formData()).get("intent") === "apply") {
-    await imports.apply(session.shop, id);
-    inBackground(imports.advance(id));
-  } else {
-    await imports.discard(session.shop, id);
-  }
+  const intent = (await request.formData()).get("intent");
+  if (intent === "apply") await imports.apply(session.shop, id);
+  if (intent === "stop") await imports.stop(session.shop, id);
+  if (intent === "discard") await imports.discard(session.shop, id);
   return null;
 };
 
 export default function ImportPage() {
-  const { id, fileName, locationName, status, error, summary, view, page, hasNext, rows } =
+  const { id, fileName, locationName, status, error, working, progress, summary, view, page, hasNext, rows } =
     useLoaderData<typeof loader>();
   const { revalidate } = useRevalidator();
   const fetcher = useFetcher();
   const shopify = useAppBridge();
-  const working = WORKING.includes(status);
-  const done = status === "DONE";
+  const done = status === "DONE" || status === "STOPPED";
   const compared = summary.prices + summary.stock + summary.same > 0 || status === "PREVIEW";
   const changes = summary.prices + summary.stock;
-  const send = (intent: "apply" | "discard") => fetcher.submit({ intent }, { method: "POST" });
+  const send = (intent: "apply" | "stop" | "discard") => fetcher.submit({ intent }, { method: "POST" });
   const sending = fetcher.state === "idle" ? undefined : fetcher.formData?.get("intent");
   const link = (nextView: string, nextPage = 1) => `/app/imports/${id}?view=${nextView}&page=${nextPage}`;
 
@@ -133,6 +149,23 @@ export default function ImportPage() {
           Discard
         </s-button>
       )}
+      {status === "APPLYING" && (
+        <s-button slot="secondary-actions" onClick={() => send("stop")} loading={on(sending === "stop")}>
+          Stop
+        </s-button>
+      )}
+      {status === "STOPPED" && (
+        <s-banner tone="warning" heading="The import was stopped">
+          Changes that Shopify has already made stay in the store. Upload the same file again to make the
+          others.
+        </s-banner>
+      )}
+      {status === "PREVIEW" && summary.bigPriceChanges > 0 && (
+        <s-banner tone="warning" heading="Check the big price changes">
+          Prices that go up or down more than 2 times: {summary.bigPriceChanges.toLocaleString("en")}.{" "}
+          <s-link href={link("prices")}>Show them</s-link>
+        </s-banner>
+      )}
       {error && <s-banner tone="critical">{error}</s-banner>}
       <s-section>
         <s-stack gap="base">
@@ -140,6 +173,7 @@ export default function ImportPage() {
             <StatusBadge status={status} />
             <s-text color="subdued">Stock at {locationName}</s-text>
             {working && <s-spinner accessibilityLabel="Working" />}
+            {working && progress && <s-text>{progress}</s-text>}
           </s-stack>
           {compared && (
             <s-grid gridTemplateColumns="repeat(4, 1fr)" gap="base">
@@ -162,7 +196,7 @@ export default function ImportPage() {
         <s-section padding="none">
           <s-box padding="base">
             <s-stack direction="inline" gap="small-200">
-              {Object.entries(VIEWS).map(([key, label]) => (
+              {Object.entries(VIEWS).filter(([key]) => key !== "prices" || summary.bigPriceChanges > 0).map(([key, label]) => (
                 <s-button key={key} href={link(key)} variant={key === view ? "secondary" : "tertiary"}>
                   {label}
                 </s-button>
@@ -189,7 +223,10 @@ export default function ImportPage() {
                   <s-table-row key={row.line}>
                     <s-table-cell>{row.sku || "—"}</s-table-cell>
                     <s-table-cell>{row.line}</s-table-cell>
-                    <s-table-cell><ChangeText change={row.price} /></s-table-cell>
+                    <s-table-cell>
+                      <ChangeText change={row.price} />
+                      {row.bigPriceChange && <> <s-badge tone="warning">Big change</s-badge></>}
+                    </s-table-cell>
                     <s-table-cell><ChangeText change={row.compareAtPrice} /></s-table-cell>
                     <s-table-cell><ChangeText change={row.quantity} /></s-table-cell>
                     <s-table-cell>{row.problem}</s-table-cell>

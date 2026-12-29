@@ -25,6 +25,8 @@ export interface ComparedRow extends FileRow {
   productId?: string;
   inventoryItemId?: string;
   priceChange?: Change<string>;
+  /** The price changes so much that it can be a typing error. */
+  bigPriceChange?: boolean;
   compareAtPriceChange?: Change<string | null>;
   quantityChange?: Change<number>;
   /** Only the stock of this row cannot be updated. */
@@ -70,6 +72,7 @@ function compareRow(row: FileRow, variant: SnapshotVariant): ComparedRow {
 
   if (price !== undefined && !sameMoney(price, variant.price)) {
     result.priceChange = { from: variant.price, to: price };
+    result.bigPriceChange = isBigChange(Number(variant.price), Number(price));
   }
   if (compareAtPrice !== undefined && !sameMoney(compareAtPrice, variant.compareAtPrice)) {
     result.compareAtPriceChange = { from: variant.compareAtPrice, to: compareAtPrice };
@@ -86,6 +89,15 @@ function compareRow(row: FileRow, variant: SnapshotVariant): ComparedRow {
     }
   }
   return result;
+}
+
+/** A price that goes up or down by more than this factor gets a warning. */
+export const BIG_CHANGE = 2;
+
+/** A sale at half the price is common, so exactly half gives no warning. */
+function isBigChange(from: number, to: number) {
+  // A price of zero is often a placeholder, so any first price is fine.
+  return from > 0 && (to > from * BIG_CHANGE || to * BIG_CHANGE < from);
 }
 
 /** "24.9" and "24.90" are the same price. */

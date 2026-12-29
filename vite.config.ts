@@ -1,5 +1,5 @@
 import { reactRouter } from "@react-router/dev/vite";
-import { defineConfig, type UserConfig } from "vite";
+import { defineConfig, type Plugin, type UserConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 
 // Related: https://github.com/remix-run/remix/issues/2835#issuecomment-1144102176
@@ -35,6 +35,22 @@ if (host === "localhost") {
   };
 }
 
+/**
+ * Vite loads the server code with the first request. Loading it at the start lets
+ * open imports go on after a restart, also when nobody opens the app.
+ */
+const loadServerAtStart: Plugin = {
+  name: "load-server-at-start",
+  apply: "serve",
+  configureServer(server) {
+    server.httpServer?.once("listening", () => {
+      server
+        .ssrLoadModule("virtual:react-router/server-build")
+        .catch((error) => console.error("The server code did not load:", error));
+    });
+  },
+};
+
 export default defineConfig({
   server: {
     allowedHosts: [host],
@@ -51,6 +67,7 @@ export default defineConfig({
   plugins: [
     reactRouter(),
     tsconfigPaths(),
+    loadServerAtStart,
   ],
   build: {
     assetsInlineLimit: 0,

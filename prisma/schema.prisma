@@ -14,46 +14,55 @@ datasource db {
 }
 
 model Session {
-  id            String    @id
-  shop          String
-  state         String
-  isOnline      Boolean   @default(false)
-  scope         String?
-  expires       DateTime?
-  accessToken   String
-  userId        BigInt?
-  firstName     String?
-  lastName      String?
-  email         String?
-  accountOwner  Boolean   @default(false)
-  locale        String?
-  collaborator  Boolean?  @default(false)
-  emailVerified Boolean?  @default(false)
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
 }
 
 model Import {
-  id           String      @id @default(cuid())
-  shop         String
+  id            String      @id @default(cuid())
+  shop          String
   /// Set to the shop while the import is active. The unique index keeps a
   /// second import out, also when two uploads arrive at the same time.
-  activeShop   String?     @unique
-  /// READING, PREVIEW, APPLYING, DONE, FAILED or CANCELLED
-  status       String
-  error        String?
-  fileName     String
-  locationId   String
-  locationName String
+  activeShop    String?     @unique
+  /// READING, PREVIEW, APPLYING, STOPPING, DONE, STOPPED, FAILED or CANCELLED
+  status        String
+  error         String?
+  fileName      String
+  locationId    String
+  locationName  String
   /// Bulk query that reads the snapshot
-  snapshotId   String?
+  snapshotId    String?
+  /// Variants that the bulk query has read so far
+  snapshotCount Int         @default(0)
   /// Bulk mutations that write the changes
-  pricesId     String?
-  pricesDone   Boolean     @default(false)
-  stockId      String?
-  stockDone    Boolean     @default(false)
-  createdAt    DateTime    @default(now())
-  rows         ImportRow[]
+  pricesId      String?
+  pricesDone    Boolean     @default(false)
+  /// Lines of the bulk mutation: processed so far, and all
+  pricesCount   Int         @default(0)
+  pricesTotal   Int         @default(0)
+  stockId       String?
+  stockDone     Boolean     @default(false)
+  stockCount    Int         @default(0)
+  stockTotal    Int         @default(0)
+  /// Bulk query that reads the store again after a stop
+  checkId       String?
+  createdAt     DateTime    @default(now())
+  rows          ImportRow[]
 
   @@index([shop, createdAt])
 }
@@ -78,6 +87,8 @@ model ImportRow {
   priceChange     String?
   compareChange   String?
   quantityChange  String?
+  /// The price changes so much that it can be a typing error
+  bigPriceChange  Boolean @default(false)
   /// Idempotency key of the stock change. It is stored before the change is
   /// sent, so a repeated request uses the same key.
   stockKey        String?

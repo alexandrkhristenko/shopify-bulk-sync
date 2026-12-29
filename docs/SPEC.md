@@ -24,8 +24,8 @@ SKI-WAX-02,19.95,,40
 
 1. **Upload.** The app checks every row. A bad row gets a message with its line number.
 2. **Snapshot.** A bulk query reads the SKU, prices and stock of all variants in the store.
-3. **Preview.** The app compares the file with the snapshot and shows the number of rows in each group: price changes, stock changes, no change, problems. Nothing is written yet.
-4. **Apply.** The merchant confirms. The app sends only the changed rows, in one bulk mutation for prices and one for stock.
+3. **Preview.** The app compares the file with the snapshot and shows the number of rows in each group: price changes, stock changes, no change, problems. A price that goes up or down more than 2 times gets a warning, because it can be a typing error. The merchant can still apply it. Nothing is written yet.
+4. **Apply.** The merchant confirms. The app sends only the changed rows, in one bulk mutation for prices and one for stock. The page shows the progress of both, and the merchant can stop them.
 5. **Report.** The app reads the result files and shows what was updated and what failed. The merchant can download the failed rows as a CSV file with a reason column, correct them and upload them again.
 
 ## Problems found before writing
@@ -43,8 +43,9 @@ SKI-WAX-02,19.95,,40
 - **Stock changed in the meantime.** Every stock row sends the quantity from the snapshot as `changeFromQuantity`. If an order changed the stock after the preview, Shopify refuses the row, and the report says so. The app never overwrites a sale.
 - **Same request twice.** Every stock row has its own idempotency key, stored before the request is sent. A repeated request cannot change the stock twice.
 - **Same file twice.** The second preview shows no changes, so there is nothing to send.
-- **Restart.** The state of an import is in the database. After a restart the app asks Shopify about the operations it started and continues.
-- **Lost or repeated webhook.** `bulk_operations/finish` moves the import forward. The import page also asks for the status, so a lost webhook only delays the result. A repeated one changes nothing.
+- **Restart.** The state of an import is in the database. After a restart the app asks Shopify about the operations it started and continues, also when no page is open.
+- **Lost or repeated webhook.** `bulk_operations/finish` moves the import forward. The open import page and a timer on the server (every 30 seconds) also ask for the status, so a lost webhook only delays the result. A repeated one changes nothing.
+- **Stop.** Stopping cancels both operations. Changes that are already made stay in the store. The app then reads the store again, so the report shows which changes were made.
 - **One at a time.** A store has one active import. A second one is refused until the first ends or is cancelled.
 
 ## Parts
@@ -91,6 +92,9 @@ The snapshot and the result files are read as streams, so the memory use does no
 - With `allowPartialUpdates`, the result line of a product names the bad variant by its position, such as `["variants", "4", "id"]`. The other variants are updated.
 - A stock row refused with `CHANGE_FROM_QUANTITY_STALE` leaves the stock as it was. The next import reads the new quantity and sends the row again with a new key.
 - `bulk_operations/finish` moves an import forward while its page is closed.
+- Shopify gives no results for a cancelled operation: `url` and `partialDataUrl` are empty, and `objectCount` goes back to 0. Changes made before the cancel stay in the store.
+- For a bulk mutation, `objectCount` is the number of processed lines.
+- An import goes on after the server stops in the middle of writing, without an open page.
 - Shopify accepts a price of 999,999,999,999, so a price that is far too high is visible only in the preview.
 
 ## To confirm while building

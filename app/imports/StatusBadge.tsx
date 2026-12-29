@@ -1,8 +1,10 @@
-const STATUSES: Record<string, { label: string; tone: "info" | "success" | "critical" | "neutral" }> = {
+const STATUSES: Record<string, { label: string; tone: "info" | "success" | "warning" | "critical" | "neutral" }> = {
   READING: { label: "Reading the store", tone: "info" },
   PREVIEW: { label: "Ready to review", tone: "info" },
   APPLYING: { label: "Updating the store", tone: "info" },
+  STOPPING: { label: "Stopping", tone: "info" },
   DONE: { label: "Done", tone: "success" },
+  STOPPED: { label: "Stopped", tone: "warning" },
   FAILED: { label: "Failed", tone: "critical" },
   CANCELLED: { label: "Discarded", tone: "neutral" },
 };
