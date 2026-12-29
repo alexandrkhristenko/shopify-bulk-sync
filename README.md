@@ -4,6 +4,8 @@
 
 A Shopify app that updates prices and stock from a supplier's CSV file with up to 50,000 rows. The merchant sees every change before it is made. A bad row does not stop the others, and uploading the same file again is safe.
 
+[Watch the video](https://khrystenko.dev/shopify-apps#bulk-sync) (90 seconds, no sound).
+
 ```csv
 sku,price,compare_at_price,quantity
 SKI-WAX-01,24.95,29.95,120
