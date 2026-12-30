@@ -1,6 +1,6 @@
 # Bulk Sync
 
-[![CI](https://github.com/alexandrkhristenko/shopify-bulk-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/alexandrkhristenko/shopify-bulk-sync/actions/workflows/ci.yml)
+[![CI](https://github.com/oleksandr-khrystenko/shopify-bulk-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/oleksandr-khrystenko/shopify-bulk-sync/actions/workflows/ci.yml)
 
 A Shopify app that updates prices and stock from a supplier's CSV file with up to 50,000 rows. The merchant sees every change before it is made. A bad row does not stop the others, and uploading the same file again is safe.
 
@@ -70,7 +70,7 @@ You need:
 - a Shopify development store
 
 ```sh
-git clone https://github.com/alexandrkhristenko/shopify-bulk-sync.git
+git clone https://github.com/oleksandr-khrystenko/shopify-bulk-sync.git
 cd shopify-bulk-sync
 npm install
 ```
